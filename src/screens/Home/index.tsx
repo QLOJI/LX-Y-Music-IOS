@@ -6,7 +6,6 @@ import { COMPONENT_IDS } from '@/config/constant'
 import Vertical from './Vertical'
 import Horizontal from './Horizontal'
 import { navigations } from '@/navigation'
-import ArtistSelectorManager from '@/components/ArtistSelectorManager'
 import settingState from '@/store/setting/state'
 import { useI18n } from '@/lang'
 import { AppState, BackHandler } from 'react-native'
@@ -101,7 +100,6 @@ export default ({ componentId }: Props) => {
   return (
     <>
       <PageContent>{isHorizontalMode ? <Horizontal componentId={componentId} /> : <Vertical componentId={componentId} />}</PageContent>
-      <ArtistSelectorManager />
       {/* 网易/QQ/酷狗登录弹窗管理器已迁至 SettingDetail：RN Modal 仅在其宿主视图
           挂在窗口上时才会呈现（RCTModalHostView 的 shouldBePresented 检查 self.window），
           Home 被 push 的原生页面覆盖后视图树脱离窗口，挂在 Home 里的弹窗永远无法呈现，
