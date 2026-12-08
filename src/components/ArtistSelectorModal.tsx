@@ -35,7 +35,12 @@ export default forwardRef<ArtistSelectorModalType, {}>((props, ref) => {
 
   const handleSelect = (artist: Artist) => {
     dialogRef.current?.setVisible(false)
-    onSelectRef.current(artist)
+    // 【第 260 轮】等 RN Modal 真正卸载（Modal.tsx 里淡出 250ms + 300ms 卸载冗余）再导航。
+    // 以前是隐藏的同一拍就 push 原生页：Modal 还没撤、栈已经开始动，
+    // iOS 上会留下不可见宿主吞触摸 / 导航栈错乱（用户看到「选完艺人后底部 tab 点不动」）。
+    setTimeout(() => {
+      onSelectRef.current(artist)
+    }, 350)
   }
 
   return visible ? (

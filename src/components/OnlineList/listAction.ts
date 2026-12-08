@@ -183,7 +183,8 @@ export const handleShowArtistDetail = async(componentId: string, musicInfo: LX.M
 
   if (artists.length > 1) {
     log.info('[handleShowArtistDetail] 多个歌手，显示选择器', { artists })
-    global.app_event.showArtistSelector(artists, onSelect)
+    // 带上发起页 id：选择器在谁的 React 树里，就由谁的 ArtistSelectorManager 弹
+    global.app_event.showArtistSelector(artists, onSelect, componentId)
   } else if (artists.length === 1) {
     log.info('[handleShowArtistDetail] 单个歌手，直接跳转', { artist: artists[0] })
     onSelect(artists[0])
