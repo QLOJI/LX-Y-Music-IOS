@@ -86,7 +86,7 @@ declare global {
   var app_event: AppEventTypes & {
     emit: (eventName: string, ...args: any[]) => void
     changeHomePageScrollEnabled: (enabled: boolean) => void
-    showArtistSelector: (artists: Artist[], onSelect: (artist: Artist) => void) => void
+    showArtistSelector: (artists: Artist[], onSelect: (artist: Artist) => void, componentId?: string) => void
     triggerSearch: (text: string) => void
     'wy-cookie-set': (cookie: string) => void
     'tx-cookie-set': (cookie: string) => void

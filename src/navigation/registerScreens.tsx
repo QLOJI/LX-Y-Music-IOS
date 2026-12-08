@@ -33,11 +33,15 @@ import SyncModeModal from './components/SyncModeModal'
 import AnnouncementModal from './components/AnnouncementModal'
 import DownloadManager from '@/screens/DownloadManager'
 import ToastOverlay from './components/Toast'
+import ArtistSelectorManager from '@/components/ArtistSelectorManager'
 function WrappedComponent(Component: any) {
   return function inject(props: Record<string, any>) {
     return (
       <Provider>
         <Component {...props} />
+        {/* 【第 260 轮】选择器跟着每一页自己的 React 树走（按 componentId 过滤）：
+            这样播放详情页触发的选择框就弹在播放详情页上，不再借 Home 的宿主。 */}
+        <ArtistSelectorManager componentId={props.componentId} />
       </Provider>
     )
   }

@@ -266,8 +266,10 @@ export class AppEvent extends Event {
     this.emit('selectSyncMode', mode)
   }
 
-  showArtistSelector(artists: any[], onSelect: (artist: any) => void) {
-    this.emit('showArtistSelector', artists, onSelect)
+  showArtistSelector(artists: any[], onSelect: (artist: any) => void, componentId?: string) {
+    // 【第 260 轮】带上发起页的 componentId：只有该页自己的 ArtistSelectorManager 响应，
+    // 避免弹窗被 Home 那一份抢去、盖在主界面而不是播放详情页上。
+    this.emit('showArtistSelector', artists, onSelect, componentId)
   }
 
   triggerSearch(text: string) {
