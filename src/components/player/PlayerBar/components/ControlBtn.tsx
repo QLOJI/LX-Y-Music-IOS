@@ -49,7 +49,8 @@ const TogglePlayBtn = () => {
   const isPlay = useIsPlay()
   const theme = useTheme()
   const buttonOpacity = useSettingValue('theme.buttonOpacity')
-  const buttonRadius = useButtonRadius()
+  // 【第 261 轮】播放/暂停键固定圆形（用户要求），不接「按钮圆角」设置：
+  // 半径为 styles.playButton 的 999（RN 会夹到 40×40 热区的一半 = 正圆）。
 
   return (
     <TouchableOpacity
@@ -61,12 +62,12 @@ const TogglePlayBtn = () => {
       // 该设置，理由是白图标离开实心底就看不见；现在图标是 c-primary-font（浅色主题下是
       // 深主色）压在透明底上依然可辨，那条例外已不成立，再保留就成了「同一屏里只有它
       // 不跟随设置」。只改颜色 alpha，不用容器 opacity（会把图标一起变淡）。
-      // 热区为 cotrolBtn 的 40×40（静态圆角 999 = 圆钮），行内覆盖按 40 换算
+      // 热区为 cotrolBtn 的 40×40；圆角只取 styles.playButton 的 999（正圆），
+      // 不再用 buttonRadius(40) 覆盖 —— 否则设置里「按钮圆角」为 0 时这里就是方形。
       style={{
         ...styles.cotrolBtn,
         ...styles.playButton,
         backgroundColor: applyOpacity(theme['c-primary-background'], buttonOpacity),
-        borderRadius: buttonRadius(40),
       }}
       activeOpacity={0.5}
       onPress={togglePlay}
