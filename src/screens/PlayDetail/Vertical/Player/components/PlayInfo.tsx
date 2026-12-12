@@ -37,7 +37,8 @@ export default () => {
   const transitioning = useNavTransitioning()
   const visible = onTop || transitioning
   const { maxPlayTimeStr, nowPlayTimeStr, progress, maxPlayTime } = useProgress(visible)
-  const buffered = useBufferProgress()
+  // 缓冲轮询同样跟可见性走：被压栈页盖住时不再每秒打原生桥。
+  const buffered = useBufferProgress(visible)
 
   // console.log('render playInfo')
 

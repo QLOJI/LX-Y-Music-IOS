@@ -439,14 +439,15 @@ const VerticalNew = memo(({ componentId }: { componentId: string }) => {
     // 将 PagerView ref 注册给同步手势锁，供进度条拖动时立即禁用原生横滑
     registerPager(pagerViewRef as any)
 
-    // 【第 236 轮】持续激活：前台可见时 250ms 重发横滑开关 + 清 JS 闩锁，不碰 viewControllers；
-    // 原生 userInteractionEnabled / animating 另有 150ms 扫描兜底。换行、连续点击、
-    // 切出画面、后台回来都能很快恢复可点击。
+    // 【第 262 轮】持续激活从 250ms 放宽到 1000ms：原生 150ms 扫描仍是主兜底，
+    // 这里只做 JS 闩锁与横滑开关的保底重发。前台静止/暂停时 4Hz 的 JS 唤醒 + rAF + 桥
+    // 没有可见收益，1Hz 已足够在换行/连续点击后的一秒内恢复；事件驱动的几处
+    // （回前台、回到栈顶、切页失败）仍是立即重发。
     const pagerKeepAlive = setInterval(() => {
       if (AppState.currentState !== 'active') return
       if (!isScreenOnTop(commonState.componentIds)) return
       resyncPagerNativePage()
-    }, 250)
+    }, 1000)
 
     // 必须用具名函数注册/移除，否则 off 传入新箭头函数无法匹配已注册的监听器，
     // 会导致监听器泄漏（组件多次挂载后点击 ☰ 弹出多个队列面板）。
