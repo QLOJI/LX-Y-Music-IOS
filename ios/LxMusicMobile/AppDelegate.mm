@@ -947,10 +947,21 @@ static void LXInstallRemoteCommandHandlers(void) {
   }];
 }
 
+// 【第 262 轮】自愈重装的节拍：1Hz 心跳每拍都 removeTarget×6 + addTargetWithHandler×6
+// （六次 block 分配）纯属稳态开销。保留自愈、但最多 2s 重装一次 —— 通路被 RNTP 意外
+// 清掉时最坏 2s 内恢复，不再每秒重建。enabled 的写入仍是每拍（显示态/启停态同源不变）。
+static double LXLastRemoteCommandInstallAtMs = -1.0e9;
+
 static void LXSyncRemoteCommandAvailability(void) {
-  // 【第 49 轮】每一拍都幂等重装一次（自愈）：见 LXRemoteCommandTargetTokens 的说明 ——
+  // 【第 49 轮】幂等重装一次（自愈）：见 LXRemoteCommandTargetTokens 的说明 ——
   // 只摘自己上一轮的 token 再重挂，不碰 RNTP 的那一份；没有一次性守卫会把通路锁死。
-  LXInstallRemoteCommandHandlers();
+  // 【第 262 轮】节拍从「每次 apply 都重装」放宽到 2s 一次：通路被 RNTP 意外清掉时
+  // 最坏 2s 内自愈，稳态不再每秒 6 次 removeTarget + 6 次 addTarget（六次 block 分配）。
+  double installNowMs = CACurrentMediaTime() * 1000.0;
+  if (installNowMs - LXLastRemoteCommandInstallAtMs >= 2000.0) {
+    LXInstallRemoteCommandHandlers();
+    LXLastRemoteCommandInstallAtMs = installNowMs;
+  }
 
   MPRemoteCommandCenter *commandCenter = [MPRemoteCommandCenter sharedCommandCenter];
   // 【第 60 轮第 2 条】抑制期（勾选「与其他应用同时播放」）里 Now Playing 缓存**照旧维护**
@@ -1817,6 +1828,8 @@ static void LXClearNowPlayingLyricLines(void) {
     LXNowPlayingLyricIndex = -1;
     LXNowPlayingLyricMusicId = nil;
   }
+  // 【第 262 轮】时间轴清空后按「无歌词」降档（20/10Hz → 10/2Hz）
+  LXUpdateNowPlayingLyricTickRate();
 }
 
 // 【第 124 轮】记录当前时间轴属于哪首歌。JS 在 setNowPlayingLyrics 之前单独调用，
@@ -2088,7 +2101,9 @@ static void LXNowPlayingLyricStep(void) {
     // 「真在播放且没有外推冻结」时写（与上面 1Hz 对表同一组闸门），每拍下限 5s（第 216 轮：
     // 强杀兜底不需要秒级精度，JS 的 pause/stop 边沿另有立即落盘；锁屏亮屏时唤醒减 80%）。
     // 独立成块而不并进上面那段心跳：那一段被契约逐字钉住（lockscreen-tap 的 g1/g3/g7）。
-    if (!paused && !LXNowPlayingClockHold && elapsedRefreshNowMs - LXNowPlayingProgressSavedAtMs >= 5000.0) {
+    // 【第 262 轮】原生落盘 5s → 15s：强杀兜底不需要秒级精度，JS 的 pause/stop 边沿
+  // 另有立即落盘；锁屏播放时少 2/3 的 CFPreferences 周期 I/O 唤醒。
+  if (!paused && !LXNowPlayingClockHold && elapsedRefreshNowMs - LXNowPlayingProgressSavedAtMs >= 15000.0) {
       LXNowPlayingProgressSavedAtMs = elapsedRefreshNowMs;
       // 本函数是 **C 函数**（没有 self）：时长从 Now Playing 缓存取（与喂锁屏同一份）
       double totalDurationSeconds = [LXNowPlayingInfoCache[MPMediaItemPropertyPlaybackDuration] doubleValue];
@@ -2259,7 +2274,16 @@ static void LXStartNowPlayingLyricTimer(void) {
 static void LXUpdateNowPlayingLyricTickRate(void) {
   if (LXNowPlayingLyricTimer == nil) return;
   BOOL active = [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
-  double interval = active ? 0.05 : 0.1;
+  // 【第 262 轮】没有歌词时间轴时不需要 20/10Hz：前台位置广播只要 ≥4Hz（250ms 节流），
+  // 锁屏那边只剩 1Hz 对表 + 5s 落盘。无歌词降到前台 10Hz / 后台 2Hz，
+  // 有歌词仍保持 20Hz / 10Hz（换行延迟与灵动岛观感不变）。
+  BOOL hasLyrics = NO;
+  @synchronized (LXLyricLock()) {
+    hasLyrics = LXNowPlayingLyricLines.count > 0;
+  }
+  double interval = active
+    ? (hasLyrics ? 0.05 : 0.1)
+    : (hasLyrics ? 0.1 : 0.5);
   dispatch_source_set_timer(LXNowPlayingLyricTimer,
                             dispatch_time(DISPATCH_TIME_NOW, (int64_t)(interval * NSEC_PER_SEC)),
                             (uint64_t)(interval * NSEC_PER_SEC),
@@ -2370,6 +2394,8 @@ static void LXSetNowPlayingLyricLines(NSArray<NSDictionary *> *lines, NSNumber *
   // 时钟生命周期交给统一守卫：仅播放中运行时（暂停/停止即停钟，避免 20Hz 净唤醒）。
   // 无歌词不影响时钟——时钟还承担前台 4Hz 位置事件（驱动 JS 进度条）。
   LXSyncNowPlayingLyricTimer();
+  // 【第 262 轮】时间轴从「有」变「无」/反过来时，按 hasLyrics 重新选 tick 档
+  LXUpdateNowPlayingLyricTickRate();
 }
 
 // App 转入 inactive（下拉控制中心 / 通知中心 / 锁屏）时补一次强制重绘：
@@ -9254,9 +9280,30 @@ static NSArray *LXPagerControllers(UIView *pager) {
   return nil;
 }
 
+// 【第 262 轮】类名判定缓存：原先每 150ms/每个节点都 NSStringFromClass + containsString，
+// 整棵窗口树 6.7 次/秒地构造字符串，是纯空闲开销。找到过一次 PagerView 后记住 Class，
+// 之后只做指针比较（必要时 isKindOfClass 兜子类）。
+static Class LXPagerCachedClass = Nil;
+static BOOL LXPagerHealFoundInLastWalk = NO;
+
+static BOOL LXPagerViewMatchesClass(UIView *view) {
+  if (LXPagerCachedClass != Nil) {
+    if (object_getClass(view) == LXPagerCachedClass) return YES;
+    return [view isKindOfClass:LXPagerCachedClass];
+  }
+  if ([NSStringFromClass(view.class) containsString:@"RNCPagerView"]) {
+    LXPagerCachedClass = view.class;
+    return YES;
+  }
+  return NO;
+}
+
 static void LXPagerHealWalk(UIView *view, NSInteger depth) {
   if (view == nil || depth > 30) return;
-  if ([NSStringFromClass(view.class) containsString:@"RNCPagerView"]) LXPagerHealOneView(view);
+  if (LXPagerViewMatchesClass(view)) {
+    LXPagerHealOneView(view);
+    LXPagerHealFoundInLastWalk = YES;
+  }
   for (UIView *sub in view.subviews) LXPagerHealWalk(sub, depth + 1);
 }
 
@@ -9274,6 +9321,7 @@ static void LXPagerHealTick(void) {
   }
   if (window == nil) window = [UIApplication sharedApplication].keyWindow;
   if (window == nil) return;
+  LXPagerHealFoundInLastWalk = NO;
   LXPagerHealWalk(window, 0);
 }
 
@@ -9283,9 +9331,32 @@ static void LXStartPagerHealTimer(void) {
   dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
   // 300ms：用户点下去基本察觉不到「这一下没反应」，同时避免高频扫描整棵视图树。
   // 【第 236 轮】150ms：换行 / 连续点击 / 切出画面后都能尽快把 PagerView 重新激活。
+  // 【第 262 轮】按扫描结果动态调速：树里有 PagerView 才用 150ms；没有（绝大多数时间，
+  // 只有播放详情页才有）退到 1s。定时器仍常驻，进详情页后最多 1s 发现并提回 150ms，
+  // 之前的立即重发由 JS 的回前台/回到栈顶/切页失败事件负责。
   dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, (uint64_t)(0.15 * NSEC_PER_SEC), (uint64_t)(0.05 * NSEC_PER_SEC));
   dispatch_source_set_event_handler(timer, ^{
-    dispatch_async(dispatch_get_main_queue(), ^{ LXPagerHealTick(); });
+    // 【第 262 轮】后台 / inactive 不扫也不主队列排队：把定时器降到 2s 一拍（纯记账），
+    // 回前台后第一拍再按「树里有没有 PagerView」提到 150ms/1s。
+    if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+      dispatch_source_set_timer(timer,
+                                dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                                (uint64_t)(2.0 * NSEC_PER_SEC),
+                                (uint64_t)(0.1 * NSEC_PER_SEC));
+      return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      LXPagerHealTick();
+      if (LXPagerHealTimer != nil) {
+        uint64_t interval = LXPagerHealFoundInLastWalk
+          ? (uint64_t)(0.15 * NSEC_PER_SEC)
+          : (uint64_t)NSEC_PER_SEC;
+        dispatch_source_set_timer(LXPagerHealTimer,
+                                  dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval),
+                                  interval,
+                                  (uint64_t)(0.05 * NSEC_PER_SEC));
+      }
+    });
   });
   dispatch_resume(timer);
   LXPagerHealTimer = timer;
