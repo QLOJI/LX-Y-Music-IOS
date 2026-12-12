@@ -189,8 +189,15 @@ export function useProgress(updateInterval: number) {
   return state
 }
 
-export function useBufferProgress() {
+export function useBufferProgress(visible = true) {
   const [progress, setProgress] = useState(0)
+  // 【第 262 轮】可见性门：播放详情页被评论/设置等页压栈覆盖时，缓冲条根本不在屏上，
+  // 但旧实现仍按 1Hz 做 getBufferedPosition 原生桥往返 + setState（原生 FLAC 还要多取一次时长）。
+  // 与 useProgress(visible) 同口径：不可见即停表，回到可见补测一次再按需起表。
+  const visibleRef = useRef(visible)
+  visibleRef.current = visible
+  const syncItvRef = useRef<() => void>(() => {})
+  const updateBufferRef = useRef<() => void>(() => {})
 
   useEffect(() => {
     let isUnmounted = false
@@ -247,8 +254,12 @@ export function useBufferProgress() {
     const syncItv = () => {
       clearItv()
       if (!wantPolling || !isActive()) return
+      // 【第 262 轮】可见性门放在契约行之后（保持前台门那行原文不变）
+      if (!visibleRef.current) return
       interval = setInterval(updateBuffer, 1000)
     }
+    syncItvRef.current = syncItv
+    updateBufferRef.current = () => { void updateBuffer() }
 
     const sub = TrackPlayer.addEventListener(Event.PlaybackState, data => {
       if (isNativeFlacActive()) return
@@ -363,8 +374,16 @@ export function useBufferProgress() {
       removeNativeFlacListener()
       appStateSubscription.remove()
       clearItv()
+      syncItvRef.current = () => {}
+      updateBufferRef.current = () => {}
     }
   }, [])
+
+  // 可见性变化：变可见 → 先补一次实测再按需起表；变不可见 → syncItv 会清表。
+  useEffect(() => {
+    if (visible) updateBufferRef.current()
+    syncItvRef.current()
+  }, [visible])
 
   return progress
 }
