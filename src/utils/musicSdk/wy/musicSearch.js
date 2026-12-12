@@ -47,7 +47,7 @@ export default {
   allPage: 1,
 
   musicSearch(str, page, limit) {
-    const searchRequest = eapiRequest('/api/search/song/list/page', {
+    const searchRequest = eapiRequest('/api/search/song/page', {
       keyword: str,
       needCorrect: '1',
       channel: 'typing',
@@ -92,7 +92,7 @@ export default {
 
     return rawList.map(item => {
       // console.log('[网易云原始数据]', JSON.stringify(item, null, 2))
-      item = item.baseInfo.simpleSongData
+      item = item.baseInfo
 
       const types = []
       const _types = {}
