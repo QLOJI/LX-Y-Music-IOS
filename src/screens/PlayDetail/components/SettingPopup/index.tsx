@@ -15,6 +15,7 @@ import SettingCoverSpin from '@/screens/PlayDetail/components/SettingPopup/setti
 import SettingCoverShape from './settings/SettingCoverShape'
 import SettingCoverSize from './settings/SettingCoverSize'
 import SettingSoundEffect from './settings/SettingSoundEffect'
+import SettingAudioVisualization from './settings/SettingAudioVisualization'
 
 export interface SettingPopupProps extends Omit<PopupProps, 'children'> {
   direction: 'vertical' | 'horizontal'
@@ -62,6 +63,7 @@ export default forwardRef<SettingPopupType, SettingPopupProps>(({ direction, ...
           <SettingCoverSpin />
           {/* 方形封面置于旋转开关之后：两者互斥，紧邻便于用户对照（方形时旋转被忽略） */}
           <SettingCoverShape />
+          <SettingAudioVisualization />
         </View>
       </ScrollView>
     </Popup>

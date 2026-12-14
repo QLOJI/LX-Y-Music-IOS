@@ -5,6 +5,7 @@ import VerticalPager, { type VerticalPagerHandle } from './VerticalPager'
 import MiniLyric, { getMiniLyricRowHeight } from '../components/MiniLyric'
 import Pic, { getCoverSize, getCoverNaturalSize } from './Pic'
 import Lyric from './Lyric'
+import AudioVisualizer from '../components/AudioVisualizer'
 import SongInfo from './components/SongInfo'
 import Header, { HEADER_HEIGHT } from './components/Header'
 import Player from './Player'
@@ -605,6 +606,7 @@ const VerticalNew = memo(({ componentId }: { componentId: string }) => {
 
   return (
     <>
+      <AudioVisualizer />
       <Header pageIndex={pageIndex} />
       {/* 【第 174 轮】触摸起点预防性清理 PagerView 的 isScrolling 锁（与 Home 同法）：
           手指刚落下时一定没有手势在跑，此刻抹平不会打断任何东西；返回 false = 不截胡。 */}

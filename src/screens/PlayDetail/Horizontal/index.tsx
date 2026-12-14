@@ -13,6 +13,7 @@ import Pic from './Pic'
 // import ControlBtn from './ControlBtn'
 import Lyric from './Lyric'
 import Player from './Player'
+import AudioVisualizer from '../components/AudioVisualizer'
 import { createStyle } from '@/utils/tools'
 import { marginLeftRaw } from './constant'
 import { useStatusbarHeight } from '@/store/common/hook'
@@ -79,6 +80,7 @@ export default memo(({ componentId }: { componentId: string }) => {
 
   return (
     <PageContent>
+      <AudioVisualizer />
       <StatusBar />
       <View style={{ ...styles.container, paddingTop: statusBarHeight }}>
         <View style={{ ...styles.left, width: `${layout.leftRatio * 100}%`, marginLeft: cutoutLeft }}>
