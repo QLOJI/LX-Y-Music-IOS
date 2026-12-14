@@ -71,6 +71,11 @@ declare global {
       'player.isShowBluetoothLyric': boolean
 
       /**
+       * 播放详情页是否显示音频可视化（实验性）
+       */
+      'player.audioVisualization': boolean
+
+      /**
        * 播放渐入时长（**秒**，0~3，0.5 步进，默认 2）。
        * 音乐开始播放时音量从 0 平滑升到设定值的总时长；0 = 关闭渐入（音量直写）。
        * 落点：`src/plugins/player/volumeFade.ts` 的 `fadeInMs()`，只对 iOS 生效。

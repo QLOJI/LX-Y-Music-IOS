@@ -126,6 +126,7 @@ const defaultSetting: LX.AppSetting = {
   'player.isEnableAudioPreload': true,
   'player.cacheSize': '1024',
   'player.isEnableAudioOffload': false,
+  'player.audioVisualization': true,
   // 「原生 FLAC 播放器」开关已移除（去门控）：无损档一律走原生引擎，见 nativeFlac.ts 注释。
   // 该键不再被读取；旧安装里残留的值为死数据。
   'player.isShowLyricTranslation': true,
