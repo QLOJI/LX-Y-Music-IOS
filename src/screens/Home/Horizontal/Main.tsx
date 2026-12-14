@@ -25,6 +25,10 @@ import LandscapeCentered from '@/components/LandscapeCentered'
 //  - 网格型每日推荐（DailyRec/TXDailyRec/KgDailyRec），铺满右栏可自然多列，观感更佳
 // 其余纯竖屏子页面统一限宽居中，避免列表行被拉得过长。竖屏不受影响（Main 仅横屏挂载）。
 const FULLWIDTH_LANDSCAPE_IDS = new Set([
+  // 【第 264 轮】iPad 横屏：推荐页与播放历史铺满右栏（不再被 LandscapeCentered 限宽居中），
+  // 与截图里的推荐/歌单页同一条左右基准线；手机横屏不使用本布局，不受影响。
+  'nav_discovery',
+  'nav_play_history',
   'nav_top',
   'nav_setting',
   'nav_subscribed_albums',
