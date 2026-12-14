@@ -5,9 +5,9 @@ import { useTheme } from '@/store/theme/hook'
 import { playNext, playPrev, togglePlay } from '@/core/player/player'
 // import { scaleSizeW } from '@/utils/pixelRatio'
 import { useIsPlay } from '@/store/player/hook'
-import { useLayout } from '@/utils/hooks'
-import { marginLeft } from '../constant'
-import { BTN_WIDTH } from '../MoreBtn/Btn'
+import { useWindowSize } from '@/utils/hooks'
+import { useStatusbarHeight } from '@/store/common/hook'
+import { CONTROL_ROW_PADDING_V, getHorizontalControlBtnSize } from '../constant'
 import { useButtonRadius } from '@/utils/buttonRadius'
 
 // const WIDTH = scaleSizeW(48)
@@ -24,7 +24,7 @@ const PrevBtn = ({ size }: { size: number }) => {
       activeOpacity={0.5}
       onPress={handlePlayPrev}
     >
-      <Icon name="prevMusic" color={theme['c-button-font']} rawSize={size * 0.75} />
+      <Icon name="prevMusic" color={theme['c-button-font']} rawSize={size * 0.7} />
     </TouchableOpacity>
   )
 }
@@ -40,7 +40,7 @@ const NextBtn = ({ size }: { size: number }) => {
       activeOpacity={0.5}
       onPress={handlePlayNext}
     >
-      <Icon name="nextMusic" color={theme['c-button-font']} rawSize={size * 0.75} />
+      <Icon name="nextMusic" color={theme['c-button-font']} rawSize={size * 0.7} />
     </TouchableOpacity>
   )
 }
@@ -55,21 +55,18 @@ const TogglePlayBtn = ({ size }: { size: number }) => {
       activeOpacity={0.5}
       onPress={togglePlay}
     >
-      <Icon name={isPlay ? 'pause' : 'play'} color={theme['c-button-font']} rawSize={size * 0.75} />
+      <Icon name={isPlay ? 'pause' : 'play'} color={theme['c-button-font']} rawSize={size * 0.7} />
     </TouchableOpacity>
   )
 }
 
-const MIN_SIZE = BTN_WIDTH * 1.5
 export default () => {
-  const { onLayout, height, width } = useLayout()
-  // 适当缩小按钮：高度占容器的 80%，宽度限制收紧到 38%
-  const size = Math.max(
-    Math.min(height * 0.8, (width - marginLeft) * 0.52 * 0.38) * global.lx.fontSize,
-    MIN_SIZE,
-  )
+  const { width: winWidth, height: winHeight } = useWindowSize()
+  const statusBarHeight = useStatusbarHeight()
+  // 严格按 lx-music-mobile-1.9.4-master 横屏控制按钮口径计算边长（含高度/宽度双约束与下限）
+  const size = getHorizontalControlBtnSize(winWidth, winHeight, statusBarHeight)
   return (
-    <View style={{ ...styles.content, gap: size * 0.5 }} onLayout={onLayout}>
+    <View style={{ ...styles.content, gap: size * 0.5 }}>
       <PrevBtn size={size} />
       <TogglePlayBtn size={size} />
       <NextBtn size={size} />
@@ -82,7 +79,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     flexShrink: 1,
     flexDirection: 'row',
-    paddingVertical: 10,
+    paddingVertical: CONTROL_ROW_PADDING_V,
     gap: 22,
     // backgroundColor: 'rgba(0,0,0,0.1)',
     alignItems: 'center',

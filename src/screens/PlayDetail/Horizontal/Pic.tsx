@@ -1,19 +1,33 @@
-import { memo, useEffect, useMemo, useRef, useCallback } from 'react'
-import { Animated, Easing, TouchableWithoutFeedback, View } from 'react-native'
+import { memo, useEffect, useMemo, useRef, useCallback, useState } from 'react'
+import { Animated, Easing, TouchableWithoutFeedback, View, Platform, requireNativeComponent, type LayoutChangeEvent } from 'react-native'
+import FastImage from '@d11/react-native-fast-image'
 import { usePlayerMusicInfo, useIsPlay, usePlayMusicInfo } from '@/store/player/hook'
 import CoverLongPressMenu, { type CoverLongPressMenuType } from '@/screens/PlayDetail/components/CoverLongPressMenu'
+import AndroidCdDisc from '@/screens/PlayDetail/components/AndroidCdDisc'
 import { useWindowSize } from '@/utils/hooks'
+import { scaleSizeH } from '@/utils/pixelRatio'
 import { createStyle } from '@/utils/tools'
 import { shadow } from '@/utils/shadow'
 import { HEADER_HEIGHT } from './components/Header'
 import { BTN_WIDTH } from './MoreBtn/Btn'
-import { marginLeft } from './constant'
-import Image from '@/components/common/Image'
+import { CONTROL_ROW_PADDING_V, getHorizontalControlBtnSize, marginLeft } from './constant'
+import Image, { defaultHeaders } from '@/components/common/Image'
 import { useStatusbarHeight, useScreenCovered, useAppActive, useNavTransitioning } from '@/store/common/hook'
 import { useAppInactive } from '@/store/common/hook'
+import { useTheme } from '@/store/theme/hook'
 import playerState from '@/store/player/state'
 import { useSettingValue } from '@/store/setting/hook'
 import { useLandscapeLayout, getLeftWidth } from '@/utils/landscapeLayout'
+
+// 与竖屏 Pic.tsx 完全同一套渲染策略：直接把旋转作用在 FastImage 上，
+// 而不是把 Image 包进 Animated.View —— iOS 上「clipsToBounds(overflow:hidden) 祖先 +
+// 带 transform 的后代」会把封面剔除出渲染树（封面白屏/旋转不显示的老根因）。
+const AnimatedCover = Animated.createAnimatedComponent(FastImage)
+// 原生挖洞视图（CD 中心孔）：layoutSubviews 自己装 even-odd 遮罩，中心透出背景。
+const HoleView = Platform.OS === 'ios'
+  ? requireNativeComponent<{ holeRatio?: number }>('LXHoleView')
+  : View
+const AnimatedHoleView = Animated.createAnimatedComponent(HoleView as any)
 
 // 封面自转的循环周期（ms）：25s 转满一圈后无缝重来，是持续循环动画。
 // 刻意不引用 designMotion —— 那组常量管的是「跳转 / 切行 / 淡入」这类一次性交互过渡；
@@ -25,6 +39,25 @@ const SPIN_CYCLE_DURATION = 25000
 // 横竖屏两处必须同值，否则切一下方向方形封面的圆角观感就不一致，
 // 由 scripts/sim-cover-shape.js 的 invariant 4 与跨文件比对钉住。
 const SQUARE_RADIUS = 4
+
+/**
+ * 首帧封面容器可用高度估算（与后续 onLayout 实测同口径）。
+ * 左栏高 = 窗口高 - 状态栏 - 左栏 paddingBottom，再减去 Header、Player 控制行、
+ * 播放信息行与 Player marginBottom。首帧就按这个高度裁剪封面，
+ * 避免先按未裁剪尺寸画一帧、onLayout 拿到 boxH 后再缩小（进入详情页时封面一闪缩放）。
+ */
+const estimateCoverBoxHeight = (winWidth: number, winHeight: number, statusBarHeight: number) => {
+  const leftPaddingBottom = scaleSizeH(10)
+  // ControlBtn 行高：按钮边长（与 1.9.4 对齐的计算结果）+ 上下 paddingVertical（StyleSheet 原值，不缩放）
+  const controlRowHeight = getHorizontalControlBtnSize(winWidth, winHeight, statusBarHeight) + CONTROL_ROW_PADDING_V * 2
+  // PlayInfo 容器高 26（createStyle 缩放）+ marginVertical 5（未参与缩放）× 2
+  const playInfoHeight = scaleSizeH(26) + 10
+  const playerMarginBottom = scaleSizeH(18)
+  return Math.max(
+    0,
+    winHeight - statusBarHeight - leftPaddingBottom - HEADER_HEIGHT - controlRowHeight - playInfoHeight - playerMarginBottom,
+  )
+}
 
 export default memo(({ componentId }: { componentId: string }) => {
   const musicInfo = usePlayerMusicInfo()
@@ -40,7 +73,41 @@ export default memo(({ componentId }: { componentId: string }) => {
   const { width: winWidth, height: winHeight } = useWindowSize()
   const layout = useLandscapeLayout()
   const statusBarHeight = useStatusbarHeight()
+  const theme = useTheme()
   const isPlay = useIsPlay()
+  // 封面 URL：playerMusicInfo.pic 已兼容在线 + 下载两种来源，兜底 meta.picUrl，
+  // 与竖屏 Pic.tsx 同一条数据入口。
+  const rawMusicInfo = playMusicInfo.musicInfo
+  const coverUrl = musicInfo.pic ||
+    (rawMusicInfo && ('progress' in rawMusicInfo
+      ? (rawMusicInfo).metadata.musicInfo.meta.picUrl
+      : (rawMusicInfo).meta?.picUrl)) ||
+    ''
+  const [isLoadError, setLoadError] = useState(false)
+  useEffect(() => {
+    setLoadError(false)
+  }, [coverUrl])
+  const handleCoverError = useCallback(() => {
+    setLoadError(true)
+  }, [])
+  // 封面所在左栏的可用高度。封面直径不得超过它，否则会被容器裁掉，
+  // 表现为「封面比例异常 / 圆形被切成椭圆」——这正是本次要修的问题之一。
+  // 首帧（以及旋转 / 状态栏高度变化后的首帧）直接用解析估算值，不等 onLayout 实测：
+  // 旧实现首帧 boxH=0 → 上限 Infinity → 先按未裁剪尺寸画一帧，onLayout 后立刻缩小，
+  // 就是进入播放详情页时封面那一下「缩放」。实测值只在和估算相差 >2pt 时才覆盖
+  // （估算已镜像布局常量，正常误差远小于该阈值），避免二次校准再引发一次尺寸跳动。
+  const estimatedBoxH = estimateCoverBoxHeight(winWidth, winHeight, statusBarHeight)
+  const [measuredBoxH, setMeasuredBoxH] = useState<{ key: number, height: number } | null>(null)
+  const boxH = measuredBoxH && measuredBoxH.key === estimatedBoxH ? measuredBoxH.height : estimatedBoxH
+  const handleBoxLayout = useCallback((e: LayoutChangeEvent) => {
+    const h = e.nativeEvent.layout.height
+    if (h <= 0) return
+    if (Math.abs(h - estimatedBoxH) <= 2) return
+    setMeasuredBoxH(prev => {
+      if (prev && prev.key === estimatedBoxH && Math.abs(prev.height - h) <= 2) return prev
+      return { key: estimatedBoxH, height: h }
+    })
+  }, [estimatedBoxH])
   const isCoverSpin = useSettingValue('playDetail.isCoverSpin')
   const coverShape = useSettingValue('playDetail.style.coverShape')
   // 方形封面强制不旋转（与竖屏 Pic.tsx 同一套语义，见 SettingCoverShape.tsx）。
@@ -135,20 +202,15 @@ export default memo(({ componentId }: { componentId: string }) => {
     if (isAnimating.current || !allowSpin || isUnmounted.current) return
     isAnimating.current = true
     // 先确保在途动画已被取消（驱动只有「停/起」两态，不是把转速降为 0）。
-    spinValue.stopAnimation(() => {
+    // 用 stopAnimation 回调的「当前实际角度」(currentValue) 续转：无论从暂停 / 压栈页 /
+    // 切回，都从屏幕这一刻的角度继续**正向**转，绝不回退（此前 recorded/getSpinPhase 可能
+    // 落后于实际角度 → 恢复先反向跳一下再正转）。reanchor=false 自然续转仍从 0 接上。
+    spinValue.stopAnimation((currentValue) => {
       if (isUnmounted.current || !isAnimating.current) return
-      // reanchor=true（恢复驱动 / 首次驱动）：优先吃「离开视线前记下的相位」
-      //（resumePhaseRef，见 stopAnimation）—— 被压栈页盖住这条路径上，回来的第一帧
-      // 就是离开时的角度，不再按进页面期间前进的播放位置重锚（那会跳一下）；
-      // 没有记录（首次驱动 / 切歌 / 暂停恢复）时按已播进度重新起算，与历史口径一致。
-      // reanchor=false（25s 周期到点的自然续转）：从 0 接上（0°≡360°，无缝）——
-      // 接力点不重锚，避免进度更新的粒度在接力瞬间造成微小回跳。
-      const recorded = resumePhaseRef.current
       resumePhaseRef.current = null
-      // 【第 176 轮】首次起转从首帧角度接上（不重锚）；之后才按原有语义重锚/续转。
       const from = neverStartedRef.current
         ? initialPhaseRef.current
-        : (reanchor ? (recorded ?? getSpinPhase()) : 0)
+        : (reanchor ? currentValue : 0)
       neverStartedRef.current = false
       spinValue.setValue(from)
       // 相位锚点从这一帧起算：readSpinPhase 之后按「from + 已过时间/周期」推算
@@ -258,59 +320,156 @@ export default memo(({ componentId }: { componentId: string }) => {
     outputRange: ['0deg', '360deg'],
   }), [spinValue])
 
-  const imageContainerStyle = useMemo(() => {
-    // 歌词区被限宽时，多出来的空间由左半区吸收，因此按左半区实际宽度推导封面尺寸，
-    // 避免封面与信息区脱节。手机横屏（medium 档）下结果与历史计算完全一致。
+  // 封面直径 / 圆角：与竖屏同一套口径。
+  //  - 100% 基准 = min(左半区宽度 × fillRatio, 可用高 × heightRatio) × 字号修正；
+  //  - 设置滑块 50%~150% 在此基准上缩放；
+  //  - 再叠加「左栏实测可用高度 boxH」上限，防止放大后超出左栏被裁（比例异常）；
+  //  - 直径取偶数 ⇒ radius = 直径/2 为整数，圆形边缘无半像素锯齿，更平滑。
+  const baseSize = useMemo(() => {
     const leftWidth = getLeftWidth(winWidth, layout)
     let baseWidth = Math.min(
       (leftWidth - marginLeft - BTN_WIDTH) * layout.coverFillRatio,
       (winHeight - statusBarHeight - HEADER_HEIGHT) * layout.coverHeightRatio,
     )
     baseWidth -= baseWidth * (global.lx.fontSize - 1) * 0.3
-    const imgWidth = baseWidth * (coverSize / 100)
-    const radius = isSquare ? SQUARE_RADIUS : imgWidth / 2
-    return {
-      width: imgWidth,
-      height: imgWidth,
-      borderRadius: radius,
-      // iOS 浮层阴影（仅 iPhone/iPad）
-      ...shadow(3),
-      opacity: 1,
-      backgroundColor: 'transparent',
-      overflow: 'hidden',
-    }
+    return baseWidth * (coverSize / 100)
   }, [winWidth, winHeight, statusBarHeight, isSquare, coverSize, layout])
+  const raw = Math.min(baseSize, boxH > 0 ? boxH - 8 : Infinity)
+  const size = raw > 0 ? Math.max(2, 2 * Math.round(raw / 2)) : 0
+  const radius = isSquare ? SQUARE_RADIUS : size / 2
 
-  const imageStyle = useMemo(() => ({
-    width: '100%',
-    height: '100%',
-    borderRadius: imageContainerStyle.borderRadius,
-  } as any), [imageContainerStyle.borderRadius])
+  // 外层定位盒：只负责固定尺寸、居中与圆形阴影，**不做 overflow 裁切**。
+  // iOS 上 overflow:'hidden'(clipsToBounds) 的祖先 + 带 transform 的后代会被踢出
+  // 渲染树（封面白屏的根因）—— 圆形效果完全交给封面自身的 borderRadius。
+  const coverBoxStyle = useMemo(() => ({
+    width: size,
+    height: size,
+    borderRadius: radius,
+    // iOS 浮层阴影（仅 iPhone/iPad）
+    ...shadow(3),
+  }), [size, radius])
 
-  let contentHeight = (winHeight - statusBarHeight - HEADER_HEIGHT) * 0.66
-  contentHeight -= contentHeight * (global.lx.fontSize - 1) * 0.2
+  // 旋转封面样式：固定尺寸 + 圆角 + 旋转，直接作用在 FastImage 上（见文件头 AnimatedCover）。
+  const animatedCoverStyle = useMemo(() => ({
+    width: size,
+    height: size,
+    borderRadius: radius,
+    transform: [{ rotate: spin }],
+  } as any), [size, radius, spin])
+
+  const emptyImageStyle = useMemo(() => ({
+    width: size,
+    height: size,
+    borderRadius: radius,
+  } as any), [size, radius])
+
+  // CD 碟片样式（仅「自转开 + 圆形」时生效），与竖屏 Pic.tsx 同构：
+  // 外盘/封面/内圈随碟片转，中心孔透出背景、孔环固定。
+  const cdStyle = useMemo(() => {
+    const discSize = size
+    const cdCoverSize = discSize * 1.06
+    const innerSize = discSize * 0.4
+    const holeRingSize = discSize * 0.22
+    return {
+      disc: {
+        backgroundColor: theme['c-primary-light-400'],
+        alignItems: 'center' as const,
+        justifyContent: 'center' as const,
+      },
+      cover: { width: cdCoverSize, height: cdCoverSize, borderRadius: cdCoverSize / 2 },
+      tint: {
+        position: 'absolute' as const,
+        top: (discSize - innerSize) / 2,
+        left: (discSize - innerSize) / 2,
+        width: innerSize,
+        height: innerSize,
+        borderRadius: innerSize / 2,
+        backgroundColor: theme['c-primary-light-300-alpha-600'],
+      },
+      frame: { width: discSize, height: discSize },
+      holeRing: {
+        position: 'absolute' as const,
+        top: (discSize - holeRingSize) / 2,
+        left: (discSize - holeRingSize) / 2,
+        width: holeRingSize,
+        height: holeRingSize,
+        borderRadius: holeRingSize / 2,
+        borderWidth: 1.2,
+        borderColor: theme['c-primary-light-300'],
+      },
+      outerBand: {
+        position: 'absolute' as const,
+        width: discSize,
+        height: discSize,
+        borderRadius: discSize / 2,
+        borderWidth: Math.max(discSize * 0.018, 3),
+        borderColor: theme['c-primary-light-400'],
+      },
+      outerRing: {
+        position: 'absolute' as const,
+        width: discSize,
+        height: discSize,
+        borderRadius: discSize / 2,
+        borderWidth: 0.4,
+        borderColor: theme['c-primary-light-300'],
+      },
+    }
+  }, [size, theme, radius])
+
+  const hasCover = !!coverUrl && !isLoadError && size > 0
 
   return (
-    <View style={{ ...styles.container, height: contentHeight }}>
-      {/* 圆角只由 coverShape 决定（圆形 = imgWidth/2，方形 = 4），三层同源、都取自
-          imageContainerStyle.borderRadius —— 曾经三层各自被「按钮圆角」行内覆盖（默认 0），
-          把圆形封面压成直角方块，形状设置直接失效；横屏与竖屏必须同观感
-          （sim-cover-shape.js 的 invariant 4 就是钉这个的），竖屏 Pic.tsx 同步去掉了覆盖。 */}
-      {/* 【第 21 轮·优化 2】长按封面弹「下载歌曲 / 下载封面」菜单：菜单实现与竖屏
-          共用 PlayDetail/components/CoverLongPressMenu.tsx（横屏以前完全没有这个入口）。
-          TouchableWithoutFeedback 不产生额外视图，不会改动上面的布局与圆角链路。 */}
+    <View style={styles.container} onLayout={handleBoxLayout}>
+      {/* 圆角只由 coverShape 决定（圆形 = size/2，方形 = 4），横竖屏同观感。 */}
       <TouchableWithoutFeedback onLongPress={handleLongPress}>
         <View
           ref={coverRef}
           collapsable={false}
-          style={[styles.content, imageContainerStyle, { overflow: 'hidden' }]}
+          style={[styles.content, coverBoxStyle]}
         >
-          <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: imageContainerStyle.borderRadius, transform: [{ rotate: spin }] }}>
-            <Image
-              url={musicInfo.pic}
-              style={imageStyle}
-            />
-          </Animated.View>
+          {hasCover ? (
+            allowSpin ? (
+              Platform.OS === 'ios' ? (
+                // iOS：原生 LXHoleView 挖中心孔（even-odd 遮罩），透出背景。
+                <View style={cdStyle.frame}>
+                  <AnimatedHoleView
+                    style={[animatedCoverStyle, cdStyle.disc]}
+                    holeRatio={0.232}
+                  >
+                    <AnimatedCover
+                      source={{ uri: coverUrl, headers: defaultHeaders, priority: 'normal', cache: 'immutable' }}
+                      style={cdStyle.cover}
+                      resizeMode={FastImage.resizeMode.cover}
+                      onError={handleCoverError}
+                    />
+                    <View pointerEvents="none" style={cdStyle.tint} />
+                  </AnimatedHoleView>
+                  <View pointerEvents="none" style={cdStyle.outerBand} />
+                  <View pointerEvents="none" style={cdStyle.outerRing} />
+                  <View pointerEvents="none" style={cdStyle.holeRing} />
+                </View>
+              ) : (
+                // 安卓：react-native-svg 圆盘（封面裁成圆环、中心真空、内外描边），绕圆环中心自转。
+                <AndroidCdDisc
+                  size={size}
+                  coverUrl={coverUrl}
+                  spin={spin}
+                  plateColor={theme['c-primary-light-400']}
+                  ringColor={theme['c-primary-light-300']}
+                  tintColor={theme['c-primary-light-300-alpha-600']}
+                />
+              )
+            ) : (
+              <AnimatedCover
+                source={{ uri: coverUrl, headers: defaultHeaders, priority: 'normal', cache: 'immutable' }}
+                style={animatedCoverStyle}
+                resizeMode={FastImage.resizeMode.cover}
+                onError={handleCoverError}
+              />
+            )
+          ) : (
+            <Image url={coverUrl} style={emptyImageStyle} />
+          )}
         </View>
       </TouchableWithoutFeedback>
       <CoverLongPressMenu ref={menuRef} anchorRef={coverRef} musicInfo={playMusicInfo.musicInfo} />
@@ -320,13 +479,15 @@ export default memo(({ componentId }: { componentId: string }) => {
 
 const styles = createStyle({
   container: {
-    flexShrink: 1,
-    flexGrow: 0,
+    // 填满左栏（Header / Player 之外的可用空间）：封面按这块实测高度自适应，
+    // 既保证 50%~150% 缩放有足够空间，又不会溢出被裁。
+    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    overflow: 'hidden',
   },
   content: {
     backgroundColor: 'rgba(0,0,0,0)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 })
