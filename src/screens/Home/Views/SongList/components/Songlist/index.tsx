@@ -7,13 +7,15 @@ export interface SonglistProps {
   onRefresh: ListProps['onRefresh']
   onLoadMore: ListProps['onLoadMore']
   onOpenDetail: (item: ListInfoItem, index: number) => void
+  headerTopInset?: ListProps['headerTopInset']
+  headerAutoInset?: ListProps['headerAutoInset']
 }
 export interface SonglistType {
   setList: (list: ListInfoItem[], showSource?: boolean) => void
   setStatus: (val: Status) => void
 }
 
-export default forwardRef<SonglistType, SonglistProps>(({ header, onRefresh, onLoadMore, onOpenDetail }, ref) => {
+export default forwardRef<SonglistType, SonglistProps>(({ header, onRefresh, onLoadMore, onOpenDetail, headerTopInset, headerAutoInset }, ref) => {
   const listRef = useRef<ListType>(null)
 
   useImperativeHandle(ref, () => ({
@@ -32,6 +34,8 @@ export default forwardRef<SonglistType, SonglistProps>(({ header, onRefresh, onL
       onRefresh={onRefresh}
       onLoadMore={onLoadMore}
       onOpenDetail={onOpenDetail}
+      headerTopInset={headerTopInset}
+      headerAutoInset={headerAutoInset}
     />
   )
 })

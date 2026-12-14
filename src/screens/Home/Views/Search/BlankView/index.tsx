@@ -3,6 +3,7 @@ import { useI18n } from '@/lang'
 import { useSettingValue } from '@/store/setting/hook'
 import { useTheme } from '@/store/theme/hook'
 import { createStyle } from '@/utils/tools'
+import { usePadPageInset } from '@/utils/pageInset'
 import { designSpacing } from '@/theme/DesignTokens'
 import { forwardRef, useImperativeHandle, useMemo, useRef, useState, type ReactElement } from 'react'
 import { ScrollView, View } from 'react-native'
@@ -28,6 +29,7 @@ export default forwardRef<BlankViewType, BlankViewProps>(({ header, onSearch }, 
   const isShowHistorySearch = useSettingValue('search.isShowHistorySearch')
   const t = useI18n()
   const theme = useTheme()
+  const padInset = usePadPageInset()
 
   // 区块间距（A-4）：热门搜索 / 历史搜索 两个区块之间也用 lg(24)，与 content.paddingTop
   // 同值 —— 需求原文是「间距和前后不一致」，此前是「上方 16 / 区块间 16 / 标题下 8」三套
@@ -67,7 +69,7 @@ export default forwardRef<BlankViewType, BlankViewProps>(({ header, onSearch }, 
   return isShowHotSearch || isShowHistorySearch ? (
     <ScrollView>
       {header}
-      <View style={styles.content}>
+      <View style={[styles.content, padInset != null ? { paddingHorizontal: padInset } : null]}>
         {isShowHotSearch ? (
           <View style={cardStyle}>
             <HotSearch ref={hotSearchRef} onSearch={onSearch} />

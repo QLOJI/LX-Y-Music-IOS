@@ -7,6 +7,7 @@ import { applyOpacity } from '@/utils/colorOpacity'
 import { useButtonRadius } from '@/utils/buttonRadius'
 import Text from '@/components/common/Text'
 import { createStyle } from '@/utils/tools'
+import { usePadPageInset } from '@/utils/pageInset'
 import { controlGap, designSpacing } from '@/theme/DesignTokens'
 
 export interface SortTabProps {
@@ -24,6 +25,7 @@ export default forwardRef<SortTabType, SortTabProps>(({ onSortChange }, ref) => 
   const buttonOpacity = useSettingValue('theme.buttonOpacity')
   // 「按钮圆角」：排序胶囊的行内覆盖（静态 borderRadius 原样保留作兜底）
   const buttonRadius = useButtonRadius()
+  const padInset = usePadPageInset()
   const scrollViewRef = useRef<ScrollView>(null)
 
   useImperativeHandle(ref, () => ({
@@ -69,7 +71,7 @@ export default forwardRef<SortTabType, SortTabProps>(({ onSortChange }, ref) => 
     <ScrollView
       ref={scrollViewRef}
       style={styles.container}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, padInset != null ? { paddingLeft: padInset, paddingRight: padInset } : null]}
       keyboardShouldPersistTaps={'always'}
       horizontal
       showsHorizontalScrollIndicator={false}

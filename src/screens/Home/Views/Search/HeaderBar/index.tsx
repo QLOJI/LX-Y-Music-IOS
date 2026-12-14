@@ -11,6 +11,7 @@ import { useButtonRadius } from '@/utils/buttonRadius'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useStatusbarHeight } from '@/store/common/hook'
+import { usePadPageInset } from '@/utils/pageInset'
 import { useI18n } from '@/lang'
 import { Icon } from '@/components/common/Icon'
 import Text from '@/components/common/Text'
@@ -63,6 +64,7 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(
     const theme = useTheme()
     const buttonOpacity = useSettingValue('theme.buttonOpacity')
     const statusBarHeight = useStatusbarHeight()
+    const padInset = usePadPageInset()
     const t = useI18n()
     const buttonRadius = useButtonRadius()
     // 容器上内边距：styles.container 的 paddingTop（第 17 轮起不再用于任何坐标换算 ——
@@ -114,8 +116,8 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(
     )
 
     return (
-      <View style={[styles.container, { paddingTop: containerPaddingTop }]}>
-        <View style={styles.openHeader}>
+      <View style={[styles.container, { paddingTop: containerPaddingTop }, padInset != null ? { paddingHorizontal: padInset } : null]}>
+        <View style={[styles.openHeader, padInset != null ? { paddingHorizontal: 0 } : null]}>
           {/* 搜索框容器是输入控件（不是按钮），不随「按钮透明度」变化 */}
           <View
             ref={searchBarRowRef}
@@ -146,13 +148,13 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(
             {t('cancel')}
           </Text>
         </View>
-        <View style={styles.platformHeader}>
+        <View style={[styles.platformHeader, padInset != null ? { paddingHorizontal: 0 } : null]}>
           <Text size={17} color={theme['c-font']}>{t('search_platforms')}</Text>
           <Text size={13} color={theme['c-primary']}>{t(`source_${source}`)}</Text>
         </View>
         <ScrollView
           style={styles.platformScroll}
-          contentContainerStyle={styles.platformContent}
+          contentContainerStyle={[styles.platformContent, padInset != null ? { paddingHorizontal: 0 } : null]}
           horizontal
           keyboardShouldPersistTaps="always"
           showsHorizontalScrollIndicator={false}

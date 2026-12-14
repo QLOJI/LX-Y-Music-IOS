@@ -5,6 +5,7 @@ import SortTab, { type SortTabProps, type SortTabType } from './SortTab'
 import SourceChips, { type SourceChipsProps, type SourceChipsType } from './SourceChips'
 import TagRows, { type TagRowsProps, type TagRowsType } from './TagRows'
 import { createStyle } from '@/utils/tools'
+import { usePadPageInset } from '@/utils/pageInset'
 import { type Source } from '@/store/songlist/state'
 import { useTheme } from '@/store/theme/hook'
 import { useStatusbarHeight } from '@/store/common/hook'
@@ -31,6 +32,7 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(
     const sourceChipsRef = useRef<SourceChipsType>(null)
     const theme = useTheme()
     const statusBarHeight = useStatusbarHeight()
+    const padInset = usePadPageInset()
 
     useImperativeHandle(
       ref,
@@ -46,7 +48,7 @@ export default forwardRef<HeaderBarType, HeaderBarProps>(
 
     return (
       <View style={[styles.container, { paddingTop: Math.max(designSpacing.sm, statusBarHeight - designSpacing.md) }]}>
-        <Text style={styles.title} size={34} color={theme['c-font']}>{title}</Text>
+        <Text style={[styles.title, padInset != null ? { paddingHorizontal: padInset } : null]} size={34} color={theme['c-font']}>{title}</Text>
         <SourceChips ref={sourceChipsRef} onSourceChange={onSourceChange} />
         <View style={styles.sortRow}>
           <SortTab ref={sortTabRef} onSortChange={onSortChange} />

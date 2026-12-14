@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState }
 import { Pressable, ScrollView, View } from 'react-native'
 
 import { createStyle } from '@/utils/tools'
+import { usePadPageInset } from '@/utils/pageInset'
 import { applyOpacity } from '@/utils/colorOpacity'
 import { useButtonRadius } from '@/utils/buttonRadius'
 import { useI18n } from '@/lang'
@@ -24,6 +25,7 @@ export interface TagRowsType {
 // 每个分组一行（组名 + 横向滚动的标签胶囊），「默认」始终位于首行。
 export default forwardRef<TagRowsType, TagRowsProps>(({ onTagChange }, ref) => {
   const theme = useTheme()
+  const padInset = usePadPageInset()
   const t = useI18n()
   const buttonOpacity = useSettingValue('theme.buttonOpacity')
   // 「按钮圆角」：标签胶囊的行内覆盖（静态 borderRadius 原样保留作兜底）
@@ -120,7 +122,7 @@ export default forwardRef<TagRowsType, TagRowsProps>(({ onTagChange }, ref) => {
         // 【第 21 轮·图十三】组名（热门/主题/场景/心情…）提到横向 ScrollView **外面**，
         // 与胶囊行并排：组名固定不动，只有右侧的标签胶囊能左右滑。旧实现把组名放在
         // ScrollView 的内容里，滑动时组名跟着一起被推出屏幕（用户截图里的现象）。
-        <View key={`${group.name}-${index}`} style={styles.groupRow}>
+        <View key={`${group.name}-${index}`} style={[styles.groupRow, padInset != null ? { paddingLeft: padInset } : null]}>
           {group.name ? (
             <Text
               style={styles.groupName}
@@ -136,7 +138,7 @@ export default forwardRef<TagRowsType, TagRowsProps>(({ onTagChange }, ref) => {
             horizontal
             showsHorizontalScrollIndicator={false}
             keyboardShouldPersistTaps="always"
-            contentContainerStyle={styles.groupContent}
+            contentContainerStyle={[styles.groupContent, padInset != null ? { paddingRight: padInset } : null]}
           >
             {group.list.map((tag) => {
               const isActive = activeId == tag.id

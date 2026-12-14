@@ -10,6 +10,7 @@ import searchSonglistState, { type ListInfoItem } from '@/store/search/songlist/
 import { getSearchSetting, saveSearchSetting } from '@/utils/data'
 import { consumePendingAction } from '@/core/pendingAction'
 import { createStyle } from '@/utils/tools'
+import { usePadPageInset } from '@/utils/pageInset'
 import TipList, { type TipListType } from './TipList'
 import List, { type ListType } from './List'
 import { addHistoryWord, setSearchText as setSearchState } from '@/core/search/search'
@@ -103,6 +104,7 @@ export default () => {
   }, [applyTipListGeometry])
   const [source, setSource] = useState<SearchInfo['source']>(searchInfo.current.source)
   const [sourceType, setSourceType] = useState<SearchInfo['searchType']>(searchInfo.current.searchType)
+  const padInset = usePadPageInset()
   const selectedListRef = useRef(selectedList)
   selectedListRef.current = selectedList
 
@@ -359,7 +361,7 @@ export default () => {
         onShowTipList={handleShowTipList}
         onSearchBarLayout={handleSearchBarWindowLayout}
       />
-      <View style={styles.typeRow}>
+      <View style={[styles.typeRow, padInset != null ? { paddingHorizontal: padInset } : null]}>
         <SearchTypeSelector />
       </View>
     </View>

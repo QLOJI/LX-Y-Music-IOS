@@ -10,6 +10,7 @@ import { useTheme } from '@/store/theme/hook'
 import { useI18n } from '@/lang'
 import { scaleSizeW } from '@/utils/pixelRatio'
 import { createStyle } from '@/utils/tools'
+import { usePadPageInset } from '@/utils/pageInset'
 import Text from '@/components/common/Text'
 import { useBottomOverlayInset, useStatusbarHeight } from '@/store/common/hook'
 import { designSpacing } from '@/theme/DesignTokens'
@@ -35,6 +36,10 @@ export interface ListProps {
   onRefresh: () => void
   onLoadMore: () => void
   onOpenDetail: (item: ListInfoItem, index: number) => void
+  /** 页头上方状态栏占位（搜索页复用本列表时传 0；歌单主页默认用 statusBarHeight） */
+  headerTopInset?: number
+  /** 搜索页复用：头部改用与歌曲/歌手/专辑结果列表相同的自动安全区 inset（修复切「歌单」tab 内容上跳） */
+  headerAutoInset?: boolean
 }
 export type Status = 'loading' | 'refreshing' | 'end' | 'error' | 'idle' | 'empty'
 
@@ -43,12 +48,15 @@ export interface ListType {
   setStatus: (val: Status) => void
 }
 
-export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore, onOpenDetail }, ref) => {
+export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore, onOpenDetail, headerTopInset, headerAutoInset }, ref) => {
   const flatListRef = useRef<FlatList>(null)
   const [currentList, setList] = useState<ListInfoItem[]>([])
   const [showSource, setShowSource] = useState(false)
   const [status, setStatus] = useState<Status>('idle')
   const { onLayout, width } = useLayout()
+  const padInset = usePadPageInset()
+  // 【第 264 轮】iPad 宽屏：网格首列左缘对齐屏宽 4%；手机保持原 ROW_INSET
+  const rowInset = padInset != null ? padInset - scaleSizeW(15) / 2 : ROW_INSET
   // 首帧宽度兜底（2026-10-02 用户第 3 条）：本组件此前首帧 `width == 0 ? null`，
   // 把**整块 ListHeaderComponent**（搜索页的搜索框 / 平台胶囊 / 歌曲·歌单·歌手·专辑
   // 按钮行）连同列表一起从树里摘掉一帧 —— 点「歌单」tab 时就是「整条头部消失一帧
@@ -149,7 +157,7 @@ export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore,
     // 网格行左右各 ROW_INSET 内边距（见下方 columnWrapperStyle.paddingHorizontal），
     // 列宽必须按扣除后的可用宽度计算，否则每列比实际槽位宽，相邻列会盖住标题末尾的字。
     // 注意这些不是「FlatList 框架自带」——它们来自我们自己写的那对 padding，改一处必须改两处。
-    const available = effectiveWidth - ROW_INSET * 2
+    const available = effectiveWidth - rowInset * 2
     const minWidth = isHorizontal ? MIN_WIDTH_LANDSCAPE : MIN_WIDTH_PORTRAIT
     let w = available - GAP
     let n = available / (minWidth + GAP)
@@ -160,7 +168,7 @@ export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore,
       num,
       width: (available - GAP) / num,
     }
-  }, [effectiveWidth, isHorizontal])
+  }, [effectiveWidth, isHorizontal, rowInset])
   // console.log(rowNum)
   const list = useMemo(() => {
     const list = [...currentList]
@@ -199,7 +207,7 @@ export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore,
         // inset 后滚动范围恒从 0 开始，静止位固定为 0 —— 刷新前后、拉多少次都不会
         // 漂移或贴顶。视觉高度 = 状态栏 + 页头自身间距，与推荐页一致。
         style={styles.list}
-        contentInsetAdjustmentBehavior="never"
+        contentInsetAdjustmentBehavior={headerAutoInset ? undefined : 'never'}
         // 左右内边距写在**每一行**上，不再写在外层 style（2026-10-02 统一搜索页四个 tab 的
         // 排列）：写在 style 上时整条列表一起内缩，连 ListHeaderComponent（搜索框、搜索平台、
         // 酷我等、歌曲/歌单/歌手/专辑按钮行）也被推进去 10pt —— 与「歌曲」tab 的 OnlineList
@@ -210,7 +218,7 @@ export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore,
         // 2026-10-02（用户第 1 条「左对齐」）：该内边距由 10 改为 ROW_INSET，
         // 使第一列卡片左缘 = ROW_INSET + gap/2 = 24pt，与页面标题/胶囊行同左基准线
         // （改前是 17.5pt，比标题右缩 6.5pt）。列宽公式同步用 ROW_INSET*2 扣减。
-        columnWrapperStyle={{ justifyContent: 'space-evenly', paddingHorizontal: ROW_INSET }}
+        columnWrapperStyle={{ justifyContent: 'space-evenly', paddingHorizontal: rowInset }}
         numColumns={rowInfo.num}
         data={list}
         contentContainerStyle={{ paddingBottom: bottomInset }}
@@ -226,8 +234,8 @@ export default forwardRef<ListType, ListProps>(({ header, onRefresh, onLoadMore,
         removeClippedSubviews={false}
         // initialNumToRender={12}
         renderItem={renderItem}
-        ListHeaderComponent={(
-          <View style={{ paddingTop: statusBarHeight }}>
+        ListHeaderComponent={headerAutoInset ? header : (
+          <View style={{ paddingTop: headerTopInset ?? statusBarHeight }}>
             {header}
           </View>
         )}

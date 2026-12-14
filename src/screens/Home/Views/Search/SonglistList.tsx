@@ -107,5 +107,7 @@ export default forwardRef<MusicListType, SonglistListProps>(({ header, onOpenDet
       })
   }
 
-  return <Songlist ref={listRef} header={header} onRefresh={handleRefresh} onLoadMore={handleLoadMore} onOpenDetail={onOpenDetail} />
+  // 【第 264 轮】搜索「歌单」tab 与歌曲/歌手/专辑结果列表对齐：改用自动安全区 inset
+  // （旧写法 never + 显式 statusBarHeight 在切到「歌单」时会让头部/整列多顶一段并上跳）。
+  return <Songlist ref={listRef} header={header} onRefresh={handleRefresh} onLoadMore={handleLoadMore} onOpenDetail={onOpenDetail} headerAutoInset />
 })

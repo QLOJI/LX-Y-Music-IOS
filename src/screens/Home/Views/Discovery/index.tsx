@@ -7,6 +7,7 @@ import { useI18n } from '@/lang'
 import { useSettingValue } from '@/store/setting/hook'
 import { forceSyncNavActiveId, setNavActiveId } from '@/core/common'
 import { createStyle, toast } from '@/utils/tools'
+import { usePadPageInset } from '@/utils/pageInset'
 import { retryAsync } from '@/utils/retry'
 import { applyOpacity } from '@/utils/colorOpacity'
 import { useButtonRadius } from '@/utils/buttonRadius'
@@ -146,6 +147,8 @@ const styles = createStyle({
 export default memo(() => {
   const theme = useTheme()
   const statusBarHeight = useStatusbarHeight()
+  // 【第 264 轮】iPad 宽屏：左右留白统一为屏宽 4%（与平台胶囊/歌单网格同一条左基准线）；手机 null 不改
+  const padInset = usePadPageInset()
   // 底部悬浮层（迷你播放器 + 底部 Tab + 安全区）统一避让高度
   const bottomInset = useBottomOverlayInset()
   // 宽屏判定（iPad 竖屏 768+ / iPad 横屏右栏；iPhone 全系 < 700 不受影响）：
@@ -365,8 +368,9 @@ export default memo(() => {
   const headerStyle = useMemo(
     () => StyleSheet.compose(styles.header, {
       paddingTop: Math.max(designSpacing.sm, statusBarHeight - designSpacing.md),
+      ...(padInset != null ? { paddingHorizontal: padInset } : null),
     }),
-    [statusBarHeight],
+    [statusBarHeight, padInset],
   )
 
   const titleStyle = useMemo(
@@ -499,7 +503,7 @@ export default memo(() => {
           // 全部榜单仍从底部 Tab「排行榜」进入
           <View style={[styles.sectionGap, styles.wideRow]}>
             {dailyRecNav ? (
-              <View style={styles.wideDaily}>
+              <View style={[styles.wideDaily, padInset != null ? { paddingLeft: padInset } : null]}>
                 <DailyRecommendCard
                   title={t('discovery_daily_title')}
                   subtitle={t('discovery_daily_subtitle')}
@@ -510,13 +514,13 @@ export default memo(() => {
             {boards.length ? (
               <View style={styles.wideBoards}>
                 <Text
-                  style={styles.sectionTitle}
+                  style={[styles.sectionTitle, padInset != null ? { paddingHorizontal: padInset } : null]}
                   size={designTypography.title}
                   color={theme['c-font']}
                 >
                   {t('nav_top')}
                 </Text>
-                <View style={styles.boardGrid}>
+                <View style={[styles.boardGrid, padInset != null ? { paddingHorizontal: padInset } : null]}>
                   {boards.slice(0, 8).map((board) => renderBoardCard(board, true))}
                 </View>
               </View>
@@ -525,7 +529,7 @@ export default memo(() => {
         ) : (
           <>
             {dailyRecNav ? (
-              <View style={styles.daily}>
+              <View style={[styles.daily, padInset != null ? { paddingHorizontal: padInset } : null]}>
                 <DailyRecommendCard
                   title={t('discovery_daily_title')}
                   subtitle={t('discovery_daily_subtitle')}
@@ -537,7 +541,7 @@ export default memo(() => {
             {boards.length ? (
               <View style={styles.sectionGap}>
                 <Text
-                  style={styles.sectionTitle}
+                  style={[styles.sectionTitle, padInset != null ? { paddingHorizontal: padInset } : null]}
                   size={designTypography.title}
                   color={theme['c-font']}
                 >
@@ -547,7 +551,7 @@ export default memo(() => {
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   delaysContentTouches={false}
-                  contentContainerStyle={styles.boardContent}
+                  contentContainerStyle={[styles.boardContent, padInset != null ? { paddingHorizontal: padInset } : null]}
                 >
                   {boards.map((board) => renderBoardCard(board, false))}
                 </ScrollView>
