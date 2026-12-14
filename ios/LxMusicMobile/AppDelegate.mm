@@ -4184,8 +4184,117 @@ static void LXApplyTimePitchBypassIfNeeded(AVAudioUnitTimePitch *node, float rat
 // 只有「该在播、引擎却停了」才自愈一次，两次之间天然隔着一个周期。
 static const double LXAudioKeepAliveIntervalSeconds = 30.0;
 
+// 【第 263 轮】原生流式 FLAC 路径的频谱分析：与 Swift AVPlayer Tap 的
+// LXAudioVisualizerAnalyzer 同算法（256 点 Blackman 窗 FFT / 60Hz / 128 频段 /
+// 0.8 平滑 / -100..-30dB）。APK 参考实现只接了 AVPlayer Tap；本工程无损档默认走
+// 原生流式引擎，这里补齐数据源，否则 master/flac 档可视化没有柱子。只读 PCM，不改音频输出。
+extern "C" int LXAudioVisualizerIsEnabled(void);
+extern "C" void LXAudioVisualizerPublish(const float *values, int count);
+
+class LXNativeAudioVisualizerAnalyzer {
+public:
+  LXNativeAudioVisualizerAnalyzer() {
+    const double step = 2.0 * 3.14159265358979323846 / 255.0;
+    float sum = 0;
+    for (int i = 0; i < 256; i++) {
+      const float v = (float)(0.42 - 0.5 * cos(step * i) + 0.08 * cos(2.0 * step * i));
+      window_[i] = v;
+      sum += v;
+    }
+    windowSum_ = sum > 0 ? sum : 1.0f;
+  }
+  void configure(double sampleRate) { sampleRate_ = sampleRate > 0 ? sampleRate : 44100.0; }
+  void reset() {
+    ringPos_ = 0;
+    sampleCount_ = 0;
+    for (int i = 0; i < 256; i++) ring_[i] = 0;
+    for (int i = 0; i < 128; i++) prevMagnitude_[i] = 0;
+  }
+  void feed(float sample) {
+    ring_[ringPos_] = sample;
+    ringPos_ = (ringPos_ + 1) & 255;
+    sampleCount_ += 1;
+    int interval = (int)(sampleRate_ / 60.0);
+    if (interval < 1) interval = 1;
+    if (sampleCount_ < interval) return;
+    sampleCount_ = 0;
+    computeSpectrum();
+  }
+private:
+  void computeSpectrum() {
+    float re[256];
+    float im[256];
+    for (int i = 0; i < 256; i++) {
+      re[i] = ring_[(ringPos_ + i) & 255] * window_[i];
+      im[i] = 0.0f;
+    }
+    performFFT(re, im);
+    float spectrum[128];
+    const float dbRange = maxDb_ - minDb_;
+    const float floorValue = 1e-7f;
+    for (int i = 0; i < 128; i++) {
+      const double magnitude = 2.0 * sqrt((double)(re[i] * re[i] + im[i] * im[i])) / (double)windowSum_;
+      const float smoothed = prevMagnitude_[i] * smoothing_ + (float)magnitude * (1.0f - smoothing_);
+      prevMagnitude_[i] = smoothed;
+      const float clamped = smoothed > floorValue ? smoothed : floorValue;
+      const float db = (float)(20.0 * log10((double)clamped));
+      float value = (db - minDb_) / dbRange * 255.0f;
+      if (value < 0) value = 0; else if (value > 255) value = 255;
+      spectrum[i] = value;
+    }
+    LXAudioVisualizerPublish(spectrum, 128);
+  }
+  static void performFFT(float *re, float *im) {
+    const int n = 256;
+    int j = 0;
+    for (int i = 0; i < n; i++) {
+      if (i < j) {
+        float tr = re[i]; re[i] = re[j]; re[j] = tr;
+        float ti = im[i]; im[i] = im[j]; im[j] = ti;
+      }
+      int bit = n >> 1;
+      while (bit > 0 && (j & bit) != 0) { j ^= bit; bit >>= 1; }
+      j ^= bit;
+    }
+    for (int length = 2; length <= n; length <<= 1) {
+      const double angle = -2.0 * 3.14159265358979323846 / (double)length;
+      const float wRe = (float)cos(angle);
+      const float wIm = (float)sin(angle);
+      const int half = length >> 1;
+      for (int i = 0; i < n; i += length) {
+        float curRe = 1.0f;
+        float curIm = 0.0f;
+        for (int k = 0; k < half; k++) {
+          const int u = i + k;
+          const int v = u + half;
+          const float vr = re[v] * curRe - im[v] * curIm;
+          const float vi = re[v] * curIm + im[v] * curRe;
+          re[v] = re[u] - vr;
+          im[v] = im[u] - vi;
+          re[u] += vr;
+          im[u] += vi;
+          const float nextRe = curRe * wRe - curIm * wIm;
+          curIm = curRe * wIm + curIm * wRe;
+          curRe = nextRe;
+        }
+      }
+    }
+  }
+  float window_[256];
+  float windowSum_ = 1.0f;
+  double sampleRate_ = 44100.0;
+  float ring_[256] = {0};
+  int ringPos_ = 0;
+  int sampleCount_ = 0;
+  float prevMagnitude_[128] = {0};
+  float smoothing_ = 0.8f;
+  float minDb_ = -100.0f;
+  float maxDb_ = -30.0f;
+};
+
 @implementation StreamingFlacPlayerModule {
   std::unique_ptr<LXStreamingPlanarPCMBuffer> _pcmBuffer;
+  LXNativeAudioVisualizerAnalyzer _visualizerAnalyzer;
   std::atomic<int64_t> _renderedFrames;
   std::atomic<bool> _sourceRenderingEnabled;
   std::atomic<bool> _streamFinished;
@@ -5959,6 +6068,15 @@ static const int64_t LXResumeFadeStepMs = 40;
     }
   }
 
+  // 【第 263 轮】可视化开启时把下混后的立体声混成单声道喂给分析器（只读，不改输出）
+  if (LXAudioVisualizerIsEnabled() != 0 && outChannels > 0) {
+    float *left = mixedPointers[0];
+    float *right = outChannels > 1 ? mixedPointers[1] : left;
+    for (NSUInteger sample = 0; sample < playableFrames; sample++) {
+      _visualizerAnalyzer.feed((left[sample] + right[sample]) * 0.5f);
+    }
+  }
+
   size_t writtenFrames = _pcmBuffer->write(mixedPointers.data(), playableFrames, outChannels);
   if (writtenFrames != playableFrames) {
     self.streamError = LXError(@"streaming_flac_buffer", @"Streaming PCM ring buffer overflow");
@@ -6614,6 +6732,8 @@ RCT_REMAP_METHOD(getState, getStreamStateWithResolver:(RCTPromiseResolveBlock)re
   self.channels = streamInfo->channels > 0 ? (NSUInteger)streamInfo->channels : 1;
   // 解码侧按源声道数解；引擎图 / 环形缓冲固定立体声（多声道在写入前下混）
   self.outputChannels = 2;
+  _visualizerAnalyzer.configure(self.sampleRate);
+  _visualizerAnalyzer.reset();
   self.bitsPerSample = streamInfo->bits_per_sample;
   self.totalSamples = (int64_t)streamInfo->total_samples;
   self.duration = streamInfo->total_samples > 0 && streamInfo->sample_rate > 0
@@ -9627,6 +9747,199 @@ RCT_EXPORT_MODULE(LXPagerTapView)
 
 - (UIView *)view {
   return [LXPagerTapView new];
+}
+
+@end
+
+#pragma mark - LXAudioVisualizerView（播放详情页音频可视化）
+
+// 频谱数据由 TrackPlayer 音频 Tap 里的 Swift 分析器写入（LXSharedIRConvolutionBridge.mm），
+// 这里只负责按桌面端 AudioVisualizer.vue 的样式把频谱画在屏幕底部。
+extern "C" void LXAudioVisualizerSetEnabled(int enabled);
+extern "C" int LXAudioVisualizerCopy(float *outValues, int maxCount);
+
+static UIColor *LXAudioVisualizerParseColor(NSString *color) {
+  UIColor *fallback = [UIColor colorWithRed:141.0 / 255.0 green:204.0 / 255.0 blue:171.0 / 255.0 alpha:0.20];
+  if (![color isKindOfClass:[NSString class]]) return fallback;
+  NSString *value = [[color stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+  if (value.length == 0) return fallback;
+  if ([value hasPrefix:@"rgb"]) {
+    NSRange open = [value rangeOfString:@"("];
+    NSRange close = [value rangeOfString:@")" options:NSBackwardsSearch];
+    if (open.location == NSNotFound || close.location == NSNotFound || close.location <= open.location) return fallback;
+    NSString *inner = [value substringWithRange:NSMakeRange(open.location + 1, close.location - open.location - 1)];
+    NSArray<NSString *> *parts = [inner componentsSeparatedByString:@","];
+    if (parts.count < 3) return fallback;
+    CGFloat r = [parts[0] doubleValue] / 255.0;
+    CGFloat g = [parts[1] doubleValue] / 255.0;
+    CGFloat b = [parts[2] doubleValue] / 255.0;
+    CGFloat a = parts.count >= 4 ? [parts[3] doubleValue] : 1.0;
+    if (a > 1.0) a = a / 255.0;
+    return [UIColor colorWithRed:MIN(MAX(r, 0), 1)
+                           green:MIN(MAX(g, 0), 1)
+                            blue:MIN(MAX(b, 0), 1)
+                           alpha:MIN(MAX(a, 0), 1)];
+  }
+  if ([value hasPrefix:@"#"]) {
+    NSString *hex = [value substringFromIndex:1];
+    unsigned int raw = 0;
+    NSScanner *scanner = [NSScanner scannerWithString:hex];
+    if ([scanner scanHexInt:&raw]) {
+      if (hex.length == 6) {
+        return [UIColor colorWithRed:((raw >> 16) & 0xFF) / 255.0
+                               green:((raw >> 8) & 0xFF) / 255.0
+                                blue:(raw & 0xFF) / 255.0
+                               alpha:1.0];
+      }
+      if (hex.length == 8) {
+        // CSS #RRGGBBAA
+        return [UIColor colorWithRed:((raw >> 24) & 0xFF) / 255.0
+                               green:((raw >> 16) & 0xFF) / 255.0
+                                blue:((raw >> 8) & 0xFF) / 255.0
+                               alpha:(raw & 0xFF) / 255.0];
+      }
+    }
+  }
+  return fallback;
+}
+
+@interface LXAudioVisualizerView : UIView
+@property (nonatomic, assign) BOOL visualizerActive;
+@property (nonatomic, strong) UIColor *barColor;
+- (void)setColorString:(NSString *)colorString;
+@end
+
+@implementation LXAudioVisualizerView {
+  CADisplayLink *_displayLink;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+  self = [super initWithFrame:frame];
+  if (self != nil) {
+    self.backgroundColor = [UIColor clearColor];
+    self.opaque = NO;
+    self.userInteractionEnabled = NO;
+    self.contentMode = UIViewContentModeRedraw;
+    self.barColor = [UIColor colorWithRed:141.0 / 255.0 green:204.0 / 255.0 blue:171.0 / 255.0 alpha:0.20];
+  }
+  return self;
+}
+
+- (void)setBarColor:(UIColor *)barColor {
+  _barColor = barColor != nil
+    ? barColor
+    : [UIColor colorWithRed:141.0 / 255.0 green:204.0 / 255.0 blue:171.0 / 255.0 alpha:0.20];
+  [self setNeedsDisplay];
+}
+
+- (void)setColorString:(NSString *)colorString {
+  self.barColor = LXAudioVisualizerParseColor(colorString);
+}
+
+- (void)setVisualizerActive:(BOOL)visualizerActive {
+  if (_visualizerActive == visualizerActive) return;
+  _visualizerActive = visualizerActive;
+  [self updateVisualizerDisplayLink];
+}
+
+- (void)updateVisualizerDisplayLink {
+  BOOL shouldRun = _visualizerActive && self.window != nil;
+  if (shouldRun) {
+    if (_displayLink == nil) {
+      _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(handleVisualizerTick:)];
+      [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    }
+  } else if (_displayLink != nil) {
+    [_displayLink invalidate];
+    _displayLink = nil;
+  }
+  LXAudioVisualizerSetEnabled(shouldRun ? 1 : 0);
+}
+
+- (void)handleVisualizerTick:(CADisplayLink *)link {
+  [self setNeedsDisplay];
+}
+
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  [self updateVisualizerDisplayLink];
+  if (self.window != nil) [self setNeedsDisplay];
+}
+
+- (void)dealloc {
+  [_displayLink invalidate];
+  _displayLink = nil;
+  LXAudioVisualizerSetEnabled(0);
+}
+
+- (void)drawRect:(CGRect)rect {
+  [super drawRect:rect];
+  CGFloat width = self.bounds.size.width;
+  CGFloat height = self.bounds.size.height;
+  if (width <= 0 || height <= 0) return;
+
+  float data[128] = {0};
+  int count = LXAudioVisualizerCopy(data, 128);
+  if (count <= 0) return;
+  for (int i = count; i < 128; i++) data[i] = 0;
+
+  // 与桌面端一致：最大高度为可视区域的 40%
+  CGFloat maxHeight = round(height * 0.4 / 255.0 * 10000.0) / 10000.0;
+  CGFloat barWidth;
+  {
+    CGFloat candidate = (width / 128.0) * 2.5;
+    CGFloat singleWidth = width / 86.0;
+    CGFloat diffWidth = candidate - singleWidth;
+    if (diffWidth > 32.0) barWidth = width / 128.0;
+    else if (diffWidth > 12.0) barWidth = singleWidth;
+    else barWidth = candidate;
+  }
+
+  float frequencyAvg = 0;
+  for (int i = 0; i < 128; i++) {
+    int mult = i / 255;
+    int num = (mult % 2 == 0) ? (i - 255 * mult) : (255 - (i - 255 * mult));
+    float value = num > 90 ? 0 : data[num + 20];
+    frequencyAvg += value * 1.2f;
+  }
+  frequencyAvg /= 128;
+  frequencyAvg *= 1.4f;
+  frequencyAvg /= 255.0f;
+
+  CGContextRef context = UIGraphicsGetCurrentContext();
+  if (context == NULL) return;
+  CGContextSetFillColorWithColor(context, self.barColor.CGColor);
+  CGFloat x = 0;
+  for (int i = 0; i < 128; i++) {
+    if (x > width) break;
+    CGFloat barHeight = (data[i] * frequencyAvg + data[i] * 0.42f) * maxHeight;
+    if (barHeight > 0) {
+      // 底部边界固定对齐 View 底部（即屏幕底部），宽度铺满
+      CGContextFillRect(context, CGRectMake(x, height - barHeight, barWidth, barHeight));
+    }
+    x += barWidth;
+  }
+}
+
+@end
+
+@interface LXAudioVisualizerViewManager : RCTViewManager
+@end
+
+@implementation LXAudioVisualizerViewManager
+
+RCT_EXPORT_MODULE(LXAudioVisualizerView)
+
+- (UIView *)view {
+  return [LXAudioVisualizerView new];
+}
+
+RCT_CUSTOM_VIEW_PROPERTY(color, NSString, LXAudioVisualizerView) {
+  [view setColorString:json ? [RCTConvert NSString:json] : nil];
+}
+
+RCT_CUSTOM_VIEW_PROPERTY(active, BOOL, LXAudioVisualizerView) {
+  view.visualizerActive = json ? [RCTConvert BOOL:json] : NO;
 }
 
 @end
