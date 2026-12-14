@@ -5,6 +5,7 @@ import { useSettingValue } from '@/store/setting/hook'
 import { applyOpacity } from '@/utils/colorOpacity'
 import { useButtonRadius } from '@/utils/buttonRadius'
 import { createStyle } from '@/utils/tools'
+import { usePadPageInset } from '@/utils/pageInset'
 import { controlGap, designSpacing, designTypography } from '@/theme/DesignTokens'
 import Text from '@/components/common/Text'
 
@@ -52,6 +53,7 @@ const styles = createStyle({
 
 const PlatformChips = memo(({ options, selectedId, onChange, noInset }: PlatformChipsProps) => {
   const theme = useTheme()
+  const padInset = usePadPageInset()
   const buttonOpacity = useSettingValue('theme.buttonOpacity')
   const buttonRadius = useButtonRadius()
 
@@ -80,7 +82,7 @@ const PlatformChips = memo(({ options, selectedId, onChange, noInset }: Platform
   return (
     <ScrollView
       style={styles.scroll}
-      contentContainerStyle={noInset ? styles.contentBare : styles.content}
+      contentContainerStyle={[noInset ? styles.contentBare : styles.content, padInset != null ? { paddingHorizontal: padInset } : null]}
       horizontal
       showsHorizontalScrollIndicator={false}
       // 嵌套滚动容器内按钮触摸立即下发，避免概率性点击无响应

@@ -3,6 +3,7 @@ import { View } from 'react-native'
 import { useLayout, useHorizontalMode } from '@/utils/hooks'
 import { scaleSizeW } from '@/utils/pixelRatio'
 import { createStyle } from '@/utils/tools'
+import { usePadPageInset } from '@/utils/pageInset'
 import { designSpacing } from '@/theme/DesignTokens'
 import type { ListInfoItem } from '@/store/songlist/state'
 import SectionHeader from '@/components/common/SectionHeader'
@@ -39,12 +40,15 @@ const PlaylistGrid = memo(({ title, data, onPressItem }: PlaylistGridProps) => {
   const { onLayout, width } = useLayout()
   // 横屏判定与歌单页同口径（宽高比 > 1.2 时用更大的最小列宽）
   const isHorizontal = useHorizontalMode()
+  const padInset = usePadPageInset()
+  // iPad 用屏宽 4% 的统一留白；手机保持原来的 PADDING（零改动）
+  const padding = padInset ?? PADDING
 
   const rowInfo = useMemo(() => {
     // 必须用 useLayout 实测宽度：iPad 横屏时推荐页被 LandscapeCentered 限宽居中，
     // winWidth 是整屏宽，用它算列数会多出一列、卡片越界。
     if (width <= 0) return { num: 2, cardWidth: 0 }
-    const available = width - PADDING * 2
+    const available = width - padding * 2
     // 极端窄容器直接不渲染，避免算出 0/负列宽
     if (available < MIN_WIDTH_PORTRAIT * 2 + GAP) return { num: 2, cardWidth: 0 }
     const minWidth = isHorizontal ? MIN_WIDTH_LANDSCAPE : MIN_WIDTH_PORTRAIT
@@ -62,13 +66,13 @@ const PlaylistGrid = memo(({ title, data, onPressItem }: PlaylistGridProps) => {
     // 向下取整防浮点误差触发折行。
     const cardWidth = Math.floor((available - GAP * (num - 1)) / num)
     return { num, cardWidth }
-  }, [width, isHorizontal])
+  }, [width, isHorizontal, padding])
 
   return (
     <View onLayout={onLayout}>
       <SectionHeader title={title} />
       {rowInfo.cardWidth > 0 ? (
-        <View style={styles.grid}>
+        <View style={[styles.grid, padInset != null ? { paddingHorizontal: padInset } : null]}>
           {data.map((item) => (
             <PlaylistCard
               key={`${item.source}-${item.id}`}

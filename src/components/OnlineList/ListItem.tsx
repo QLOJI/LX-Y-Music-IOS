@@ -12,6 +12,7 @@ import { applyOpacity } from '@/utils/colorOpacity'
 import { LIST_ITEM_HEIGHT } from '@/config/constant'
 import { type RowInfo } from '@/utils/tools'
 import { useButtonRadius } from '@/utils/buttonRadius'
+import { usePadPageInset } from '@/utils/pageInset'
 import { designTypography } from '@/theme/DesignTokens'
 // 【第 24 轮】行内样式统一：歌曲行的几何/字重/字号只有 components/common/songRowStyles.ts 一份，
 // 本组件不再自带一份（此前这里的 songName 是 '600'，与「我的列表」的细体不一致 = 用户报的字体粗细不同）。
@@ -87,6 +88,7 @@ const ListItem = memo(
     qualityShowHighest,
   }: ListItemProps & { qualityShowHighest: boolean }) => {
     const theme = useTheme()
+    const padInset = usePadPageInset()
     // 【第 68 轮第 1 条】播放中/选中行的高亮底色不再搭「按钮透明度」，改由紧挨它的
     // 「歌曲高亮透明度」单独控制（两者互相独立：按钮实、行高亮淡是常见组合）。
     const songHighlightOpacity = useSettingValue('theme.songHighlightOpacity')
@@ -151,6 +153,8 @@ const ListItem = memo(
           ...styles.listItem,
           width: rowInfo.rowWidth,
           height: ITEM_HEIGHT,
+          // 【第 264 轮】iPad 宽屏：歌曲行左右留白与页头/胶囊统一为屏宽 4%；手机不加（保持原样）
+          ...(padInset != null ? { paddingLeft: padInset, paddingRight: padInset } : null),
           // 播放中/选中的行高亮底色：只改颜色 alpha，不用容器 opacity——否则文字图标会一起变淡
           // 【第 46 轮】底色改用专门的歌曲行语义 token（比原先的 c-primary-background-hover 深一档），
           // 后者还兼着评论输入框等非行面；见 theme/themes/index.ts。
