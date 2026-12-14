@@ -5,6 +5,7 @@ import IsSavePlayTime from './IsSavePlayTime'
 import PlayHighQuality from './PlayHighQuality'
 import IsHandleAudioFocus from './IsHandleAudioFocus'
 import IsEnableAudioOffload from './IsEnableAudioOffload'
+import IsAudioVisualization from './IsAudioVisualization'
 import IsEnableAudioPreload from './IsEnableAudioPreload'
 import IsAutoCleanPlayedList from './IsAutoCleanPlayedList'
 import IsAutoSkipOnError from './IsAutoSkipOnError'
@@ -32,6 +33,7 @@ export default memo(() => {
       <IsAutoSkipOnError />
       <IsHandleAudioFocus />
       <IsEnableAudioOffload />
+      <IsAudioVisualization />
       <IsEnableAudioPreload />
       {/* 原生 FLAC 解码开关已移除：无损档固定走原生链路（见 plugins/player/nativeFlac.ts），避免留下无效空开关 */}
       <IsShowLyricTranslation />
