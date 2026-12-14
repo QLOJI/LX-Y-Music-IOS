@@ -3,6 +3,7 @@ import { View, useWindowDimensions, type LayoutChangeEvent } from 'react-native'
 import { useTheme } from '@/store/theme/hook'
 import { createStyle } from '@/utils/tools'
 import { scaleSizeW, setSpText } from '@/utils/pixelRatio'
+import { usePadPageInset } from '@/utils/pageInset'
 import { designSpacing, designTypography, pageTitleGap, pageTitleLineHeight, subPageTitleSize } from '@/theme/DesignTokens'
 import Text from './Text'
 
@@ -132,6 +133,7 @@ interface Props {
  */
 const DetailPageTitle = memo(({ title, children, equalColumns = false, equalColumnsCount = 0 }: Props) => {
   const theme = useTheme()
+  const padInset = usePadPageInset()
   const { width: windowWidth } = useWindowDimensions()
   // 行内容区实测宽（onLayout 挂在没有内边距的 inner 上，量到的就是列宽的分母）。
   // 首帧还没量到时先用窗口宽估算：内边距按 createStyle 的 scaleSizeW(lg) 同口径扣掉，
@@ -183,7 +185,7 @@ const DetailPageTitle = memo(({ title, children, equalColumns = false, equalColu
     : 0
 
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, padInset != null ? { paddingHorizontal: padInset } : null]}>
       <View style={styles.inner} onLayout={columnCount > 0 ? handleInnerLayout : undefined}>
         <Text
           style={[

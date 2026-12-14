@@ -2,6 +2,7 @@ import { memo, useMemo, type ReactNode } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { useTheme } from '@/store/theme/hook'
 import { createStyle } from '@/utils/tools'
+import { usePadPageInset } from '@/utils/pageInset'
 import { designSpacing, designTypography } from '@/theme/DesignTokens'
 import Text from './Text'
 
@@ -29,6 +30,7 @@ interface SectionHeaderProps {
 
 const SectionHeader = memo(({ title, actionLabel, onPressAction }: SectionHeaderProps) => {
   const theme = useTheme()
+  const padInset = usePadPageInset()
 
   const titleStyle = useMemo(
     () => StyleSheet.compose(styles.title, {
@@ -45,7 +47,7 @@ const SectionHeader = memo(({ title, actionLabel, onPressAction }: SectionHeader
   )
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, padInset != null ? { paddingHorizontal: padInset } : null]}>
       <Text style={titleStyle} size={designTypography.title} numberOfLines={1}>{title}</Text>
       {actionLabel ? (
         <Pressable onPress={onPressAction} hitSlop={12}>

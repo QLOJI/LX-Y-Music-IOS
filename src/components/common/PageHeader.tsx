@@ -4,6 +4,7 @@ import { View } from 'react-native'
 import { useTheme } from '@/store/theme/hook'
 import { useStatusbarHeight } from '@/store/common/hook'
 import { createStyle } from '@/utils/tools'
+import { usePadPageInset } from '@/utils/pageInset'
 import { designSpacing, pageTitleGap, pageTitleLineHeight } from '@/theme/DesignTokens'
 import Text from './Text'
 
@@ -24,9 +25,10 @@ const PageHeader = memo(({ title }: PageHeaderProps) => {
     () => Math.max(designSpacing.sm, statusBarHeight - designSpacing.md),
     [statusBarHeight],
   )
+  const padInset = usePadPageInset()
 
   return (
-    <View style={[styles.container, { paddingTop }]}>
+    <View style={[styles.container, { paddingTop }, padInset != null ? { paddingHorizontal: padInset } : null]}>
       <Text style={styles.title} size={34} color={theme['c-font']}>
         {title}
       </Text>
