@@ -70,6 +70,103 @@ const patchTargets = [
     }
 `,
       },
+      {
+        // 【第 176 轮】补发「不减速松手」的 idle。库只在 willEndDragging 发 settling、
+        // 在 didEndDecelerating 发 idle；慢拖/零速度松手时页面已对准、不再减速，
+        // didEndDecelerating 不会来 —— JS 侧 pageScrollState 永久停在 settling，
+        // PagerView 私有 isScrolling 也随之卡在 true（页面区按压与列表滚动被 capture
+        // 抢走）。这是详情页「概率性整体锁死」的原生侧根因之一。
+        from: `- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
+    [self.eventDispatcher sendEvent:[[RCTOnPageScrollStateChanged alloc] initWithReactTag:self.reactTag state:@"idle" coalescingKey:_coalescingKey++]];
+}
+`,
+        to: `- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+    // LX patch(2026-10-24): 不减速 = 手势已经结束，补发 idle（见上方说明）。
+    if (!decelerate) {
+        [self.eventDispatcher sendEvent:[[RCTOnPageScrollStateChanged alloc] initWithReactTag:self.reactTag state:@"idle" coalescingKey:_coalescingKey++]];
+    }
+}
+
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
+    [self.eventDispatcher sendEvent:[[RCTOnPageScrollStateChanged alloc] initWithReactTag:self.reactTag state:@"idle" coalescingKey:_coalescingKey++]];
+}
+`,
+      },
+      {
+        // 【第 176 轮】goTo: 的 disableSwipe 之后加一次性兜底。setViewControllers: 的
+        // completion 在转场被手势打断 / 与上一次动画重叠时可能不回调（UIKit 不保证），
+        // 此时 reactPageViewController.view.userInteractionEnabled 永久为 NO、
+        // animating 永久为 YES —— 整片页面区连点带滑全死、程序化 setPage 也被丢掉，
+        // 只有退出重进（重挂 PagerView）才好。600ms 后若仍处禁用态就恢复交互，
+        // 并把卡住的 animating 清零（真实转场 < 0.5s，不会误伤进行中的动画）。
+        from: `    [self disableSwipe];
+    
+    _destinationIndex = index;
+`,
+        to: `    [self disableSwipe];
+    // LX patch(2026-10-24): completion 丢失时恢复交互 + 清 animating 闩锁（见上方说明）。
+    __weak RNCPagerView *lxWeakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong RNCPagerView *lxStrongSelf = lxWeakSelf;
+        if (lxStrongSelf == nil) return;
+        if (lxStrongSelf.reactPageViewController.view.userInteractionEnabled == NO) [lxStrongSelf enableSwipe];
+        if (lxStrongSelf.animating) lxStrongSelf.animating = NO;
+    });
+
+    _destinationIndex = index;
+`,
+      },
+      {
+        // 【第 184 轮】初始页禁用入场动画：页面常在详情宿主里挂载，UIPageViewController 的
+        // 入场动画 completion 可能不回调 → animating 永久 YES ⇒ Manager 丢弃后续所有
+        // animated setPage（tab 点了不切 / 没左右滑动动画）。初始页直接落位，观感就是
+        // 「页面本来就显示这一页」，与参考页的切回动画无关。
+        from: `        [self setReactViewControllers:self.initialPage
+                                 with:initialController
+                            direction:UIPageViewControllerNavigationDirectionForward
+                             animated:YES
+             shouldCallOnPageSelected:YES];`,
+        to: `        // LX patch(2026-10-24): 初始页不做动画（见上方说明）。
+        [self setReactViewControllers:self.initialPage
+                                 with:initialController
+                            direction:UIPageViewControllerNavigationDirectionForward
+                             animated:NO
+             shouldCallOnPageSelected:YES];`,
+      },
+      {
+        // 【第 184 轮】非动画设置立即清 animating：JS 的恢复链会先用非动画 setPage 兜底，
+        // 它必须能确定性地把卡住的 animating 清掉，后续 tab 点击才能重新走动画。
+        from: `    if (animated == YES) {
+        self.animating = YES;
+    }
+    
+    [self.reactPageViewController setViewControllers:@[controller]`,
+        to: `    if (animated == YES) {
+        self.animating = YES;
+    } else {
+        // LX patch(2026-10-24): 非动画设置（初始页 / JS 恢复链）立即清掉可能卡住的 animating。
+        self.animating = NO;
+    }
+
+    [self.reactPageViewController setViewControllers:@[controller]`,
+      },
+      {
+        // 【第 205 轮】JS 点击小歌词时先发一次 `setPageWithoutAnimation(当前页)` 清原生
+        // animating，再发带动画的 `setPage(目标页)`。原实现 `index == _currentIndex`
+        // 在清闩锁之前就 return，于是「本来就在封面页」的这次清闩锁是空操作：卡住的
+        // animating 没被清掉，Manager 随即丢弃真正的动画 setPage，页面静止，最后只能等
+        // JS 重挂兜底直接闪到歌词页。同页也要清闩锁并恢复交互。
+        from: `    if (index == _currentIndex) {
+        return;
+    }`,
+        to: `    if (index == _currentIndex) {
+        // LX patch(2026-11-05): 同一页也清 animating / 恢复交互（见上方说明）。
+        self.animating = NO;
+        _destinationIndex = index;
+        [self enableSwipe];
+        return;
+    }`,
+      },
     ],
   },
   // react-native 0.73.11：RCTViewManager 的 pointerEvents 兜底分支缺 break（防复发根治）。
@@ -310,6 +407,7 @@ private let lxTrackPlayerLifecycleNotification = Notification.Name("LXTrackPlaye
 `,
         to: `    deinit {
         NotificationCenter.default.removeObserver(self, name: lxSoundEffectConfigNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSNotification.Name("LXAudioVisualizerEnabledChanged"), object: nil)
         reset(resolve: { _ in }, reject: { _, _, _  in })
     }
 `,
@@ -323,6 +421,10 @@ private let lxTrackPlayerLifecycleNotification = Notification.Name("LXTrackPlaye
         NotificationCenter.default.addObserver(self,
                                                selector: #selector(handleSoundEffectConfigChanged),
                                                name: lxSoundEffectConfigNotification,
+                                               object: nil)
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(handleAudioVisualizerEnabledChanged),
+                                               name: NSNotification.Name("LXAudioVisualizerEnabledChanged"),
                                                object: nil)
 
         // configure if player waits to play
@@ -1106,6 +1208,10 @@ const patchTrackPlayerSoundEffectRefresh = async() => {
         }
     }
 
+    @objc private func handleAudioVisualizerEnabledChanged(_ notification: Notification) {
+        refreshSoundEffectAudioMixOnMainThread()
+    }
+
     private func refreshSoundEffectAudioMixOnMainThread() {
         if Thread.isMainThread {
             refreshSoundEffectAudioMix()
@@ -1127,9 +1233,12 @@ const patchTrackPlayerSoundEffectRefresh = async() => {
             soundEffectPlayerItem?.audioMix = nil
         }
 
+        let visualizerEnabled = LXAudioVisualizerIsEnabled() != 0
+        let shouldInstallTap = soundEffectConfig.isActive || visualizerEnabled
+
         if let processor = soundEffectTapProcessor, soundEffectPlayerItem === currentItem {
             processor.updateConfig(soundEffectConfig)
-            if soundEffectConfig.isActive {
+            if shouldInstallTap {
                 if currentItem.audioMix == nil, let audioMix = processor.makeAudioMix(for: currentItem.asset) {
                     currentItem.audioMix = audioMix
                 }
@@ -1141,7 +1250,7 @@ const patchTrackPlayerSoundEffectRefresh = async() => {
             return
         }
 
-        guard soundEffectConfig.isActive else {
+        guard shouldInstallTap else {
             currentItem.audioMix = nil
             soundEffectPlayerItem = nil
             soundEffectTapProcessor = nil
@@ -1206,6 +1315,32 @@ const patchTrackPlayerInterruptionEndAlwaysEmit = async() => {
   })
 }
 
+// 音频可视化：TrackPlayer 监听可视化开关变化，并在 deinit 时移除监听。
+// 用正则补丁保证「已打过旧版补丁的 node_modules」也能增量更新到新逻辑。
+const patchTrackPlayerVisualizerObserver = async() => {
+  const filePath = 'node_modules/react-native-track-player/ios/RNTrackPlayer/RNTrackPlayer.swift'
+
+  await patchFileByRegex({
+    filePath,
+    pattern: /NotificationCenter\.default\.addObserver\(self,\s*\n\s*selector: #selector\(handleSoundEffectConfigChanged\),\s*\n\s*name: lxSoundEffectConfigNotification,\s*\n\s*object: nil\)/,
+    replacement: `NotificationCenter.default.addObserver(self,
+                                               selector: #selector(handleSoundEffectConfigChanged),
+                                               name: lxSoundEffectConfigNotification,
+                                               object: nil)
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(handleAudioVisualizerEnabledChanged),
+                                               name: NSNotification.Name("LXAudioVisualizerEnabledChanged"),
+                                               object: nil)`,
+  })
+
+  await patchFileByRegex({
+    filePath,
+    pattern: /NotificationCenter\.default\.removeObserver\(self, name: lxSoundEffectConfigNotification, object: nil\)/,
+    replacement: `NotificationCenter.default.removeObserver(self, name: lxSoundEffectConfigNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSNotification.Name("LXAudioVisualizerEnabledChanged"), object: nil)`,
+  })
+}
+
 ;(async() => {
   for (const target of patchTargets) {
     try {
@@ -1228,6 +1363,11 @@ const patchTrackPlayerInterruptionEndAlwaysEmit = async() => {
     await patchTrackPlayerInterruptionEndAlwaysEmit()
   } catch (err) {
     console.error(`Patch TrackPlayer interruption end failed: ${err.message}`)
+  }
+  try {
+    await patchTrackPlayerVisualizerObserver()
+  } catch (err) {
+    console.error(`Patch TrackPlayer visualizer observer failed: ${err.message}`)
   }
   try {
     await ensureFileContent({
@@ -1269,11 +1409,26 @@ const patchTrackPlayerInterruptionEndAlwaysEmit = async() => {
       if (!pagerViewSource.includes('[self enableSwipe];\n        return;')) {
         missing.push('goTo: 越界恢复 enableSwipe')
       }
+      if (!pagerViewSource.includes('scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate')) {
+        missing.push('手势结束补发 idle（不减速松手）')
+      }
+      if (!pagerViewSource.includes('__weak RNCPagerView *lxWeakSelf = self;')) {
+        missing.push('goTo: completion 丢失时恢复交互')
+      }
+      if (!pagerViewSource.includes('animated:NO\n             shouldCallOnPageSelected:YES];')) {
+        missing.push('初始页禁用入场动画')
+      }
+      if (!pagerViewSource.includes('非动画设置（初始页 / JS 恢复链）')) {
+        missing.push('非动画设置清除 animating')
+      }
+      if (!pagerViewSource.includes('同一页也清 animating')) {
+        missing.push('goTo: 同页恢复动画闩锁')
+      }
       if (missing.length) {
         console.error(`[pager-view] 横滑闩锁补丁未生效（${missing.join('；')}）——`
           + '五页横滑可能再次失效，请检查 react-native-pager-view 的版本与源码是否变化。')
       } else {
-        console.log('[pager-view] 横滑闩锁补丁已生效（shouldScroll 同步 pan + goTo 越界恢复交互）。')
+        console.log('[pager-view] 横滑闩锁补丁已生效（shouldScroll 同步 pan + goTo 越界/超时/同页恢复交互 + 手势结束补发 idle）。')
       }
     }
     const rnViewManagerPath = path.join(rootPath, 'node_modules/react-native/React/Views/RCTViewManager.m')

@@ -421,6 +421,127 @@ struct LXSoundEffectConfiguration: Equatable {
     }
 }
 
+/// 音频可视化频谱分析：256 点 Blackman 窗 FFT，输出 128 个 0~255 频段字节值，
+/// 与桌面端 Web Audio AnalyserNode.getByteFrequencyData 及 Android 端算法保持一致。
+private final class LXAudioVisualizerAnalyzer {
+    private let fftSize = 256
+    private let binCount = 128
+    private let frameRate = 60
+    private let smoothing: Float = 0.8
+    private let minDb: Float = -100
+    private let maxDb: Float = -30
+    private let window: [Float]
+    private let windowSum: Float
+
+    private var sampleRate: Double = 44100
+    private var ring = [Float](repeating: 0, count: 256)
+    private var ringPos = 0
+    private var sampleCount = 0
+    private var prevMagnitude = [Float](repeating: 0, count: 128)
+
+    init() {
+        var values = [Float](repeating: 0, count: 256)
+        let step = 2.0 * Double.pi / Double(256 - 1)
+        for i in 0..<256 {
+            values[i] = Float(0.42 - 0.5 * cos(step * Double(i)) + 0.08 * cos(2.0 * step * Double(i)))
+        }
+        self.window = values
+        self.windowSum = values.reduce(Float(0), +)
+    }
+
+    func configure(sampleRate: Double) {
+        self.sampleRate = sampleRate > 0 ? sampleRate : 44100
+    }
+
+    func reset() {
+        ring = [Float](repeating: 0, count: fftSize)
+        ringPos = 0
+        sampleCount = 0
+        prevMagnitude = [Float](repeating: 0, count: binCount)
+    }
+
+    func feed(_ sample: Float) {
+        ring[ringPos] = sample
+        ringPos = (ringPos + 1) % fftSize
+        sampleCount += 1
+        let interval = max(1, Int(sampleRate / Double(frameRate)))
+        if sampleCount < interval { return }
+        sampleCount = 0
+        computeSpectrum()
+    }
+
+    private func computeSpectrum() {
+        var re = [Float](repeating: 0, count: fftSize)
+        var im = [Float](repeating: 0, count: fftSize)
+        let start = ringPos
+        for i in 0..<fftSize {
+            re[i] = ring[(start + i) % fftSize] * window[i]
+        }
+        Self.performFFT(&re, &im)
+
+        var spectrum = [Float](repeating: 0, count: binCount)
+        let dbRange = maxDb - minDb
+        let floorValue: Float = 1e-7
+        for i in 0..<binCount {
+            let magnitude = 2.0 * sqrt(Double(re[i] * re[i] + im[i] * im[i])) / Double(windowSum)
+            let smoothed = prevMagnitude[i] * smoothing + Float(magnitude) * (1.0 - smoothing)
+            prevMagnitude[i] = smoothed
+            let db = Float(20.0 * log10(Double(max(smoothed, floorValue))))
+            var value = (db - minDb) / dbRange * 255.0
+            if value < 0 { value = 0 } else if value > 255 { value = 255 }
+            spectrum[i] = value
+        }
+        spectrum.withUnsafeBufferPointer { buffer in
+            LXAudioVisualizerPublish(buffer.baseAddress, Int32(buffer.count))
+        }
+    }
+
+    private static func performFFT(_ re: inout [Float], _ im: inout [Float]) {
+        let n = re.count
+        var j = 0
+        for i in 0..<n {
+            if i < j {
+                re.swapAt(i, j)
+                im.swapAt(i, j)
+            }
+            var bit = n >> 1
+            while bit > 0 && (j & bit) != 0 {
+                j ^= bit
+                bit >>= 1
+            }
+            j ^= bit
+        }
+
+        var length = 2
+        while length <= n {
+            let angle = -2.0 * Double.pi / Double(length)
+            let wRe = Float(cos(angle))
+            let wIm = Float(sin(angle))
+            let half = length >> 1
+            var i = 0
+            while i < n {
+                var curRe: Float = 1
+                var curIm: Float = 0
+                for k in 0..<half {
+                    let u = i + k
+                    let v = u + half
+                    let vr = re[v] * curRe - im[v] * curIm
+                    let vi = re[v] * curIm + im[v] * curRe
+                    re[v] = re[u] - vr
+                    im[v] = im[u] - vi
+                    re[u] += vr
+                    im[u] += vi
+                    let nextRe = curRe * wRe - curIm * wIm
+                    curIm = curRe * wIm + curIm * wRe
+                    curRe = nextRe
+                }
+                i += length
+            }
+            length <<= 1
+        }
+    }
+}
+
 final class LXEqualizerAudioMixController {
     private let lock = NSLock()
     private let convolutionLoadQueue = DispatchQueue(label: "com.lxmusicmobile.soundeffect.convolution", qos: .userInitiated)
@@ -440,6 +561,7 @@ final class LXEqualizerAudioMixController {
     private var bitsPerChannel: UInt32 = 0
     private var isFloat = false
     private var isInterleaved = false
+    private let visualizerAnalyzer = LXAudioVisualizerAnalyzer()
 
     init(enabled: Bool, gains: [Float]) {
         updateConfig(enabled: enabled, gains: gains)
@@ -538,6 +660,8 @@ final class LXEqualizerAudioMixController {
         bitsPerChannel = format.mBitsPerChannel
         isFloat = (format.mFormatFlags & kAudioFormatFlagIsFloat) != 0
         isInterleaved = (format.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0
+        visualizerAnalyzer.configure(sampleRate: format.mSampleRate)
+        visualizerAnalyzer.reset()
         refreshProcessingStateLocked(previousConfig: config, resetTime: true)
     }
 
@@ -558,6 +682,7 @@ final class LXEqualizerAudioMixController {
         pitchEngine = nil
         pannerEngine = nil
         coefficients = Array(repeating: LXBiquadCoefficients.bypass, count: lxSoundEffectBandFrequencies.count)
+        visualizerAnalyzer.reset()
     }
 
     private func refreshProcessingStateLocked(previousConfig: LXSoundEffectConfiguration, resetTime: Bool) {
@@ -700,11 +825,15 @@ final class LXEqualizerAudioMixController {
         lock.lock()
         defer { lock.unlock() }
 
+        let audioBuffers = UnsafeMutableAudioBufferListPointer(bufferListInOut)
+        if LXAudioVisualizerIsEnabled() != 0, channelsPerFrame > 0 {
+            analyzeVisualizer(audioBuffers, frameCount: frameCount)
+        }
+
         guard config.isActive, channelsPerFrame > 0 else {
             return noErr
         }
 
-        let audioBuffers = UnsafeMutableAudioBufferListPointer(bufferListInOut)
         if isFloat && bitsPerChannel == 32 {
             processFloat32(audioBuffers, frameCount: frameCount)
         } else if !isFloat && bitsPerChannel == 16 {
@@ -714,6 +843,83 @@ final class LXEqualizerAudioMixController {
         }
 
         return noErr
+    }
+
+    private func analyzeVisualizer(_ audioBuffers: UnsafeMutableAudioBufferListPointer, frameCount: Int) {
+        let interleavedStride = max(channelsPerFrame, 1)
+        if isFloat && bitsPerChannel == 32 {
+            if isInterleaved {
+                guard let buffer = audioBuffers.first,
+                      let data = buffer.mData?.assumingMemoryBound(to: Float.self) else { return }
+                for frame in 0..<frameCount {
+                    let base = frame * interleavedStride
+                    let left = data[base]
+                    let right = interleavedStride > 1 ? data[base + 1] : left
+                    visualizerAnalyzer.feed((left + right) * 0.5)
+                }
+                return
+            }
+            guard audioBuffers.count > 0,
+                  let leftData = audioBuffers[0].mData?.assumingMemoryBound(to: Float.self) else { return }
+            let rightData = audioBuffers.count > 1
+                ? audioBuffers[1].mData?.assumingMemoryBound(to: Float.self)
+                : nil
+            for frame in 0..<frameCount {
+                let left = leftData[frame]
+                let right = rightData != nil ? rightData![frame] : left
+                visualizerAnalyzer.feed((left + right) * 0.5)
+            }
+            return
+        }
+        if !isFloat && bitsPerChannel == 16 {
+            let scale = Float(Int16.max)
+            if isInterleaved {
+                guard let buffer = audioBuffers.first,
+                      let data = buffer.mData?.assumingMemoryBound(to: Int16.self) else { return }
+                for frame in 0..<frameCount {
+                    let base = frame * interleavedStride
+                    let left = Float(data[base]) / scale
+                    let right = interleavedStride > 1 ? Float(data[base + 1]) / scale : left
+                    visualizerAnalyzer.feed((left + right) * 0.5)
+                }
+                return
+            }
+            guard audioBuffers.count > 0,
+                  let leftData = audioBuffers[0].mData?.assumingMemoryBound(to: Int16.self) else { return }
+            let rightData = audioBuffers.count > 1
+                ? audioBuffers[1].mData?.assumingMemoryBound(to: Int16.self)
+                : nil
+            for frame in 0..<frameCount {
+                let left = Float(leftData[frame]) / scale
+                let right = rightData != nil ? Float(rightData![frame]) / scale : left
+                visualizerAnalyzer.feed((left + right) * 0.5)
+            }
+            return
+        }
+        if !isFloat && bitsPerChannel == 32 {
+            let scale = Float(Int32.max)
+            if isInterleaved {
+                guard let buffer = audioBuffers.first,
+                      let data = buffer.mData?.assumingMemoryBound(to: Int32.self) else { return }
+                for frame in 0..<frameCount {
+                    let base = frame * interleavedStride
+                    let left = Float(data[base]) / scale
+                    let right = interleavedStride > 1 ? Float(data[base + 1]) / scale : left
+                    visualizerAnalyzer.feed((left + right) * 0.5)
+                }
+                return
+            }
+            guard audioBuffers.count > 0,
+                  let leftData = audioBuffers[0].mData?.assumingMemoryBound(to: Int32.self) else { return }
+            let rightData = audioBuffers.count > 1
+                ? audioBuffers[1].mData?.assumingMemoryBound(to: Int32.self)
+                : nil
+            for frame in 0..<frameCount {
+                let left = Float(leftData[frame]) / scale
+                let right = rightData != nil ? Float(rightData![frame]) / scale : left
+                visualizerAnalyzer.feed((left + right) * 0.5)
+            }
+        }
     }
 
     private func processFloat32(_ audioBuffers: UnsafeMutableAudioBufferListPointer, frameCount: Int) {

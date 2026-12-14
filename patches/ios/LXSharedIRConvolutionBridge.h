@@ -1,5 +1,19 @@
 #import <Foundation/Foundation.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// 音频可视化共享频谱数据：Swift 音频 Tap 写入，原生可视化 View 读取。
+void LXAudioVisualizerSetEnabled(int enabled);
+int LXAudioVisualizerIsEnabled(void);
+void LXAudioVisualizerPublish(const float * _Nullable values, int count);
+int LXAudioVisualizerCopy(float * _Nullable outValues, int maxCount);
+
+#ifdef __cplusplus
+}
+#endif
+
 NS_ASSUME_NONNULL_BEGIN
 
 @interface LXSharedIRConvolutionBridge : NSObject
