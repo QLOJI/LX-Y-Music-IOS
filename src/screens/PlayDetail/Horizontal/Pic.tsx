@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useCallback, useState } from 'react'
-import { Animated, Easing, TouchableWithoutFeedback, View, Platform, requireNativeComponent, type LayoutChangeEvent } from 'react-native'
+import { Animated, Easing, TouchableWithoutFeedback, View, Platform, type LayoutChangeEvent } from 'react-native'
 import FastImage from '@d11/react-native-fast-image'
 import { usePlayerMusicInfo, useIsPlay, usePlayMusicInfo } from '@/store/player/hook'
 import CoverLongPressMenu, { type CoverLongPressMenuType } from '@/screens/PlayDetail/components/CoverLongPressMenu'
@@ -18,16 +18,12 @@ import { useTheme } from '@/store/theme/hook'
 import playerState from '@/store/player/state'
 import { useSettingValue } from '@/store/setting/hook'
 import { useLandscapeLayout, getLeftWidth } from '@/utils/landscapeLayout'
+import { AnimatedHoleView } from '@/screens/PlayDetail/components/nativeHoleView'
 
 // 与竖屏 Pic.tsx 完全同一套渲染策略：直接把旋转作用在 FastImage 上，
 // 而不是把 Image 包进 Animated.View —— iOS 上「clipsToBounds(overflow:hidden) 祖先 +
 // 带 transform 的后代」会把封面剔除出渲染树（封面白屏/旋转不显示的老根因）。
 const AnimatedCover = Animated.createAnimatedComponent(FastImage)
-// 原生挖洞视图（CD 中心孔）：layoutSubviews 自己装 even-odd 遮罩，中心透出背景。
-const HoleView = Platform.OS === 'ios'
-  ? requireNativeComponent<{ holeRatio?: number }>('LXHoleView')
-  : View
-const AnimatedHoleView = Animated.createAnimatedComponent(HoleView as any)
 
 // 封面自转的循环周期（ms）：25s 转满一圈后无缝重来，是持续循环动画。
 // 刻意不引用 designMotion —— 那组常量管的是「跳转 / 切行 / 淡入」这类一次性交互过渡；

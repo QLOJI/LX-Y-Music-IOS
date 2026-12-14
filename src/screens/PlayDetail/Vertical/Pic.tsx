@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, useCallback } from 'react'
-import { View, Animated, Easing, TouchableWithoutFeedback, Platform, requireNativeComponent } from 'react-native'
+import { View, Animated, Easing, TouchableWithoutFeedback } from 'react-native'
 import FastImage from '@d11/react-native-fast-image'
 import { useIsPlay, usePlayerMusicInfo, usePlayMusicInfo } from '@/store/player/hook'
 import playerState from '@/store/player/state'
@@ -12,13 +12,9 @@ import { useTheme } from '@/store/theme/hook'
 import { HEADER_HEIGHT } from './components/Header'
 import { createStyle } from '@/utils/tools'
 import CoverLongPressMenu, { type CoverLongPressMenuType } from '@/screens/PlayDetail/components/CoverLongPressMenu'
+import { AnimatedHoleView } from '@/screens/PlayDetail/components/nativeHoleView'
 
 const AnimatedCover = Animated.createAnimatedComponent(FastImage)
-// 【第 230 轮】原生挖洞视图：layoutSubviews 自己装 even-odd 遮罩，中心孔透明。
-const HoleView = Platform.OS === 'ios'
-  ? requireNativeComponent<{ holeRatio?: number }>('LXHoleView')
-  : View
-const AnimatedHoleView = Animated.createAnimatedComponent(HoleView as any)
 
 // 封面自转的循环周期（ms）：25s 转满一圈后无缝重来，是持续循环动画。
 // 刻意不引用 designMotion —— 那组常量管的是「跳转 / 切行 / 淡入」这类一次性交互过渡；
