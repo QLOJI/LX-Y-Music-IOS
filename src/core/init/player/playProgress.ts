@@ -91,6 +91,91 @@ export default () => {
   // 停顿；拖动结束的 setProgress 会统一重锚，无状态残留。
   let isProgressDragging = false
 
+  // 【第 266 轮】进度显示时钟：详情页时间/进度条只按这一条单锚点外推发布（250ms 一拍），
+  // 不再让 4Hz 原生离散事件与 1s 引擎快照直接抢写 store（相位差会让时间文字 +1/-2 地跳）。
+  // 锚点只前移不后退；用户 seek / 切歌 / 恢复等离散改值才直接重设（tick 也会检测 store 跳变）。
+  let displayAnchorSec = 0
+  let displayAnchorAtMs = 0
+  let displayRate = 1
+  let displayPlaying = false
+  let displayHold = false
+  let displayTimer: ReturnType<typeof setInterval> | null = null
+  let lastPublishedSec = -1
+  let lastPublishAtMs = 0
+  const DISPLAY_TICK_MS = 250
+
+  const getDisplayTime = () => {
+    if (displayHold || !displayPlaying) return displayAnchorSec
+    const elapsed = Math.max(0, (performance.now() - displayAnchorAtMs) / 1000)
+    return displayAnchorSec + elapsed * displayRate
+  }
+  const anchorDisplay = (sec: number, playing: boolean, hold = false) => {
+    displayAnchorSec = Number.isFinite(sec) && sec > 0 ? sec : 0
+    displayAnchorAtMs = performance.now()
+    displayPlaying = playing
+    displayHold = hold
+  }
+  const publishDisplay = (sec: number) => {
+    // 与 store 的时长钳制同口径记账，避免歌曲末尾被误判成「外部改了进度」
+    const maxTime = playerState.progress.maxPlayTime
+    const effective = maxTime > 0 && sec > maxTime ? maxTime : sec
+    lastPublishedSec = effective
+    lastPublishAtMs = Date.now()
+    setNowPlayTime(effective)
+  }
+  /**
+   * 把一路位置输入校准进显示时钟，返回应发布的显示值。
+   * maxForward：单次最多向前吞掉的秒数（慢校准 / 引擎重锚传 Infinity 允许整段追上）。
+   */
+  const reconcileDisplay = (position: number, rate?: number, maxForward = 0.75): number => {
+    if (!Number.isFinite(position) || position <= 0) return getDisplayTime()
+    const r = rate && rate > 0 ? rate : settingState.setting['player.playbackRate']
+    const projected = getDisplayTime()
+    const diff = position - projected
+    if (displayHold) {
+      if (position < projected - 0.05) return projected
+      anchorDisplay(position, true)
+      displayRate = r
+      return getDisplayTime()
+    }
+    if (diff < -0.35) {
+      // 输入明显落后于外推：不回头，冻结外推等真值追平
+      anchorDisplay(projected, true, true)
+      displayRate = r
+      return projected
+    }
+    if (diff > 0.12) {
+      // 输入领先：只允许有限前跳（异常快照不至于让进度条瞬移）
+      anchorDisplay(Math.min(position, projected + maxForward), true)
+      displayRate = r
+      return getDisplayTime()
+    }
+    displayRate = r
+    return projected
+  }
+  const clearDisplayTimer = () => {
+    if (displayTimer == null) return
+    clearInterval(displayTimer)
+    displayTimer = null
+  }
+  const startDisplayTimer = () => {
+    if (!isScreenOn) return
+    clearDisplayTimer()
+    displayTimer = setInterval(() => {
+      if (AppState.currentState !== 'active' || !playerState.isPlay) return
+      const storeSec = playerState.progress.nowPlayTime
+      if (lastPublishedSec >= 0 && Math.abs(storeSec - lastPublishedSec) > 0.45) {
+        // 外部离散改值（用户 seek / 恢复进度 / 切歌归零）：以 store 为锚点重设
+        anchorDisplay(storeSec, true)
+        lastPublishedSec = storeSec
+        return
+      }
+      const nowSec = getDisplayTime()
+      if (nowSec <= lastPublishedSec + 0.001) return
+      publishDisplay(nowSec)
+    }, DISPLAY_TICK_MS)
+  }
+
   // 快慢双路径：
   // - 快路径：原生歌词时钟 4Hz 外推位置事件（仅前台播放时发布），免桥接查询直接
   //   驱动进度 UI 与歌词行同步；
@@ -208,20 +293,18 @@ export default () => {
         // 不能用 seek 窗口判定：窗口与缓冲结束可能同拍，清窗后仍需保持自冻结。
         // 恢复出声由引擎 playing 事件（syncFromEngine）统一重锚，此处不再做行同步。
         audioClock.hold((audioClock.hasAnchor ? audioClock.getTime() : position) * 1000)
+        anchorDisplay(getDisplayTime(), true, true)
         return
       }
 
       // 【第 187 轮】只有「引擎确认在播且不在缓冲」的这一拍才把位置写进 UI。
-      // 起播等待/缓冲期的 position 不可信（seek 目标 / 外推超前值），先写就是回退与
-      // 「跳到 0:05 再冻住」的根源。
-      setNowPlayTime(position)
+      // 【第 266 轮】先经显示时钟校准（只前移不后退），不再直接把引擎快照写进 store。
+      const displaySec = reconcileDisplay(position, undefined, Infinity)
+      publishDisplay(displaySec)
       audioClock.setAnchor(position * 1000, settingState.setting['player.playbackRate'], playerState.isPlay)
-      // 回传引擎真实位置：重锚原生歌词/位置时钟（控制中心/灵动岛歌词与进度 UI 同源
-      // 校准）。nativeFlac 路径带原生时钟戳精确回放；AVPlayer 路径无原生戳——快照
-      // 产生于发起后 stamped.ageMs（往返半程）处，重锚发起时快照年龄 = 已流逝总时长
-      // − stamped.ageMs（对称往返假设，残余 ≈ reanchor 单程，远小于旧行为的整段往返）
-      const ageMs = stamped.snapshotAt > 0 ? 0 : Math.max(0, Date.now() - calibStartedAt - stamped.ageMs)
-      void reanchorNowPlayingLyric(position * 1000, stamped.snapshotAt, ageMs)
+      // 回传引擎位置：原生歌词/锁屏进度时钟锚到「当前显示值」（不锚回可能偏低的引擎快照，
+      // 否则锁屏进度条会被反向拉回 1~2s）；显示值本身已由引擎校准过，歌词仍同步。
+      void reanchorNowPlayingLyric(displaySec * 1000, 0, 0)
 
       // 行级自愈探针（慢校准层，≤1s 收敛）：上游行级重锚的最终保证是 HTMLMediaElement
       // 「seek 完成后必发 playing」的引擎级契约，我们的引擎没有——AVPlayer 对无状态
@@ -271,6 +354,7 @@ export default () => {
   }
 
   const clearUpdateTimeout = () => {
+    clearDisplayTimer()
     if (updateTimeout == null) return
     clearInterval(updateTimeout)
     updateTimeout = null
@@ -278,6 +362,7 @@ export default () => {
   const startUpdateTimeout = () => {
     if (!isScreenOn) return
     clearUpdateTimeout()
+    startDisplayTimer()
     // 慢速校准 tick（1s）：引擎真实位置重锚（快路径由原生 4Hz 位置事件驱动）+
     // 引擎状态/缓冲检测 + seek 生效窗口确认 + scrobble/播放记录/进度持久化。
     // 周期即控制中心歌词外推的最大漂移窗口，过大会表现为"同步一句停一会"
@@ -369,17 +454,17 @@ export default () => {
       // 位置交给下面的原生重锚（它带 snapshotAt/ageMs，不惧 JS 延迟）与随后的
       // 4Hz 快路径。
       const snapshotStale = Date.now() - calibStartedAt > POSITION_SNAPSHOT_STALE_MS
+      const displaySec = reconcileDisplay(stamped.position, undefined, Infinity)
       if (!snapshotStale) {
         audioClock.setAnchor(stamped.position * 1000, settingState.setting['player.playbackRate'], true)
-        setNowPlayTime(stamped.position)
+        publishDisplay(displaySec)
         // 【第 87 轮第 1 条】「引擎确认在播」这一拍立即落盘：自动切歌后 store 会被 setProgress(0)
         // 重置，若只靠 2s 节流 + 后台边沿，用户在「下一首播了一段后强杀」时，记录可能还停在
         // 归零那一刻（下次启动就是 0）。这一拍的位置是引擎真相，写下去即「这一首 + 当前位置」。
         savePlayInfoNow()
         anchorLyricToEngineTime(stamped.position * 1000)
       }
-      const ageMs = stamped.snapshotAt > 0 ? 0 : Math.max(0, Date.now() - calibStartedAt - stamped.ageMs)
-      void reanchorNowPlayingLyric(stamped.position * 1000, stamped.snapshotAt, ageMs)
+      void reanchorNowPlayingLyric(displaySec * 1000, 0, 0)
       void syncNowPlayingState('play')
     })
   }
@@ -606,6 +691,9 @@ export default () => {
     }
     // 用户主动 seek：走 store.setProgress（任何方向都允许），不经过开局单调守卫。
     setUserProgress(time)
+    // 显示时钟直接锚到用户目标（任何方向都允许，这是用户意图）
+    anchorDisplay(time, playerState.isPlay)
+    lastPublishedSec = time
     // seek→歌词时序（对齐上游 usePlayProgress.setProgress 的前半段）：发起时只跳进度条、
     // 歌词不动——时钟继续外推当前（旧）位置，歌词跟着正在出声的音频走。上游还有后半段
     // 「显式重锚」：setCurrentTime resolve 后发 app_event.seekLyric(落点)（core/lyric.seek
@@ -672,6 +760,9 @@ export default () => {
     // prevProgressStatus = 'normal'
     // handleSetTaskBarState(playProgress.progress, prevProgressStatus)
     audioClock.setPlaying(true)
+    // 显示时钟以 store 当前位置（seek 落点 / 恢复位置 / 队列位置）为锚点开始外推
+    anchorDisplay(playerState.progress.nowPlayTime, true)
+    lastPublishedSec = playerState.progress.nowPlayTime
     startUpdateTimeout()
 
     // 行级歌词重锚由 core/lyric 的 app_event.play 订阅完成（ticker 从引擎绝对时间
@@ -687,6 +778,8 @@ export default () => {
     // 用户手动暂停 = 终态意图：缓冲自动暂停的恢复侦测必须作废，绝不许把它拉回播放。
     if (isManualPause()) autoPausedForBuffering = false
     audioClock.setPlaying(false)
+    // 显示时钟冻结在当前位置（不外推）
+    anchorDisplay(getDisplayTime(), false)
     clearUpdateTimeout()
     clearSyncRetry()
     // 【第 86 轮第 1 条】暂停这一拍**立即落盘**：用户的「暂停后退出软件」正好落在 2s 节流
@@ -716,6 +809,8 @@ export default () => {
     // 事件/自愈探针在上首歌曲的原生时钟位置上继续工作。
     engineConfirmedPlaying = false
     audioClock.reset()
+    anchorDisplay(0, false)
+    lastPublishedSec = 0
     setNowPlayTime(0)
     setMaxplayTime(0)
     isBufferingHold = false
@@ -763,6 +858,8 @@ export default () => {
     setPlaybackConfirmed(false)
     fastPathEnabledAt = 0
     autoPausedForBuffering = false
+    anchorDisplay(0, false)
+    lastPublishedSec = 0
     // 注意：这里**不**动 audioClock / nowPlayTime / maxPlayTime —— 进度条归零由
     // setPlayMusicInfo 的 store 层 setProgress(0, 0) 完成，重复归零只会让 UI 多抖一次。
   }
@@ -892,12 +989,19 @@ export default () => {
     // 【第 187 轮】起播/缓冲结束后的 1s 窗口内不采用原生外推值：等慢校准把原生时钟
     // 重锚到引擎真值，避免快路径先把 0:05 写进 UI、音频却还在 0:02。
     if (Date.now() < fastPathEnabledAt) return
-    setNowPlayTime(position)
-    audioClock.setAnchor(position * 1000, rate || settingState.setting['player.playbackRate'], true)
+    // 【第 266 轮】原生外推值只当显示时钟的校准输入（只前移不后退），发布的是连续显示值
+    const rawPosition = position
+    position = reconcileDisplay(position, rate || settingState.setting['player.playbackRate'])
+    if (Date.now() - lastPublishAtMs >= 200) {
+      setNowPlayTime(position)
+      lastPublishedSec = position
+      lastPublishAtMs = Date.now()
+    }
+    audioClock.setAnchor(rawPosition * 1000, rate || settingState.setting['player.playbackRate'], true)
     // 行级自愈探针（快路径层，≤250ms 收敛）：守卫条件（确认在播/非缓冲/非拖动/非
     // seek 窗口）已在上方逐条检查，position 为原生歌词时钟外推的引擎位置。覆盖
     // 「playing 事件被丢弃但快路径已复活」的窗口，比 1s 慢校准更快自愈。
-    verifyLyricLineSync(position * 1000)
+    verifyLyricLineSync(rawPosition * 1000)
   })
 
   // ≈ 上游 `seeked` 事件（AVPlayer seek completion，源级无条件触发，AVPlayer 路径）：
