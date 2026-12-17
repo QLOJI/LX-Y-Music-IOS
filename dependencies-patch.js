@@ -1209,7 +1209,7 @@ const patchTrackPlayerSoundEffectRefresh = async() => {
     }
 
     @objc private func handleAudioVisualizerEnabledChanged(_ notification: Notification) {
-        refreshSoundEffectAudioMixOnMainThread()
+        // 【第 266 轮】可视化开关不再驱动音频 Tap 安装（避免在播时改写 currentItem.audioMix）
     }
 
     private func refreshSoundEffectAudioMixOnMainThread() {
@@ -1233,8 +1233,9 @@ const patchTrackPlayerSoundEffectRefresh = async() => {
             soundEffectPlayerItem?.audioMix = nil
         }
 
-        let visualizerEnabled = LXAudioVisualizerIsEnabled() != 0
-        let shouldInstallTap = soundEffectConfig.isActive || visualizerEnabled
+        // 【第 266 轮】音频 Tap 只在音效真正启用时安装：可视化开启不再挂 Tap
+        //（AVPlayer 在播时被挂 processing tap 会没有声音输出）
+        let shouldInstallTap = soundEffectConfig.isActive
 
         if let processor = soundEffectTapProcessor, soundEffectPlayerItem === currentItem {
             processor.updateConfig(soundEffectConfig)
