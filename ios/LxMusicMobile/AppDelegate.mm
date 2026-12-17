@@ -4191,6 +4191,17 @@ static const double LXAudioKeepAliveIntervalSeconds = 30.0;
 extern "C" int LXAudioVisualizerIsEnabled(void);
 extern "C" void LXAudioVisualizerPublish(const float *values, int count);
 
+// 【第 267 轮】可视化是否要频谱只看这个本地标记，不再调用 LXAudioVisualizerSetEnabled：
+// 后者会触发 RNTrackPlayer 的 LXAudioVisualizerEnabledChanged 通知 → 给正在播的 AVPlayer
+// 挂 MTAudioProcessingTap（旧 node_modules 补丁即便没重跑也会走这条路）→ 无声音输出。
+// 原生流式引擎的分析开关改吃本标记，AVPlayer 的 Tap 只跟音效开关走。
+static std::atomic<int> LXAudioVisualizerViewWantsData{0};
+static std::atomic<int> LXAudioVisualizerAppIsActive{1};
+static inline BOOL LXAudioVisualizerShouldAnalyze(void) {
+  return LXAudioVisualizerViewWantsData.load(std::memory_order_acquire) != 0 &&
+    LXAudioVisualizerAppIsActive.load(std::memory_order_acquire) != 0;
+}
+
 class LXNativeAudioVisualizerAnalyzer {
 public:
   LXNativeAudioVisualizerAnalyzer() {
@@ -4669,6 +4680,15 @@ static void LXRememberAudioSessionCombination(LXAudioSessionCombination combinat
     self.playbackStarted = NO;
     self.currentState = @"buffering";
     [self emitState:@"buffering" position:@(self.lastKnownPosition) duration:@(self.duration)];
+    // 【第 267 轮】弱网兜底：缓冲期没有新帧到达（解码线程卡在 readBytes 等数据 / 流已结束）时
+    // 也要在 20s 后检查一次能否按弱网降档起播，否则会永远停在「缓存中」
+    __weak StreamingFlacPlayerModule *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.5 * NSEC_PER_SEC)), self.renderQueue, ^{
+      StreamingFlacPlayerModule *strongSelf = weakSelf;
+      if (strongSelf == nil) return;
+      if (generation != strongSelf.playbackGeneration || strongSelf.playbackStarted || strongSelf.stopRequested) return;
+      [strongSelf maybeStartPlaybackLocked];
+    });
   });
 }
 
@@ -5853,6 +5873,7 @@ static const int64_t LXResumeFadeStepMs = 40;
 }
 
 - (void)handleApplicationWillResignActive:(NSNotification *)notification {
+  LXAudioVisualizerAppIsActive.store(0, std::memory_order_release);
   if (self.currentURL.length == 0) return;
   [self schedulePlaybackOutputRestoreWithDelays:@[ @0.08, @0.35 ]];
 }
@@ -5863,6 +5884,7 @@ static const int64_t LXResumeFadeStepMs = 40;
 }
 
 - (void)handleApplicationDidBecomeActive:(NSNotification *)notification {
+  LXAudioVisualizerAppIsActive.store(1, std::memory_order_release);
   // AVPlayer(非无损档) 不经过 StreamingFlacPlayerModule 的 prepareAudioSession；这里也在
   // 回前台补一次 I/O 缓冲偏好（有 applied 缓存，同值不会重写会话）。
   LXApplyPowerAwareIOBufferPolicy();
@@ -6069,7 +6091,7 @@ static const int64_t LXResumeFadeStepMs = 40;
   }
 
   // 【第 263 轮】可视化开启时把下混后的立体声混成单声道喂给分析器（只读，不改输出）
-  if (LXAudioVisualizerIsEnabled() != 0 && outChannels > 0) {
+  if (LXAudioVisualizerShouldAnalyze() && outChannels > 0) {
     float *left = mixedPointers[0];
     float *right = outChannels > 1 ? mixedPointers[1] : left;
     for (NSUInteger sample = 0; sample < playableFrames; sample++) {
@@ -6159,6 +6181,9 @@ static const int64_t LXResumeFadeStepMs = 40;
     int64_t completionGeneration = self.playbackGeneration;
     dispatch_async(self.renderQueue, ^{
       if (completionGeneration != self.playbackGeneration) return;
+      // 【第 267 轮】流在「缓存中」期间结束/断流（弱网 EOF、服务器提前收尾）：环里还有已解码
+      // 音频时补一次起播检查，把已有缓冲播出来，绝不静默挂起在「缓存中」
+      if (self.streamError == nil && !self.stopRequested) [self maybeStartPlaybackLocked];
       if (self.streamError == nil && self.downloadCompleted && [self currentQueuedFrameCountLocked] == 0 && !self.stopRequested &&
           !self.seekRequested && !_endedNotificationScheduled.exchange(true, std::memory_order_acq_rel)) {
         self.lastKnownPosition = [self currentPlaybackPositionLocked];
@@ -9853,7 +9878,7 @@ static UIColor *LXAudioVisualizerParseColor(NSString *color) {
     [_displayLink invalidate];
     _displayLink = nil;
   }
-  LXAudioVisualizerSetEnabled(shouldRun ? 1 : 0);
+  LXAudioVisualizerViewWantsData.store(shouldRun ? 1 : 0, std::memory_order_release);
 }
 
 - (void)handleVisualizerTick:(CADisplayLink *)link {
@@ -9869,7 +9894,7 @@ static UIColor *LXAudioVisualizerParseColor(NSString *color) {
 - (void)dealloc {
   [_displayLink invalidate];
   _displayLink = nil;
-  LXAudioVisualizerSetEnabled(0);
+  LXAudioVisualizerViewWantsData.store(0, std::memory_order_release);
 }
 
 - (void)drawRect:(CGRect)rect {
