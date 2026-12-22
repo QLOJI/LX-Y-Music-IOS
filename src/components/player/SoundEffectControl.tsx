@@ -1005,11 +1005,13 @@ const styles = createStyle({
   },
   equalizerLabel: {
     // 31 / 125 / 16k 都要单行；24pt 会逼出「12\n5」这种换行。
-    width: 34,
+    width: 38,
     flexShrink: 0,
   },
   equalizerValue: {
-    width: 44,
+    // 【第 269 轮】留足「±10.5db」（最长 7 字符）的宽度：此前 44pt 会把 +9.3db / -11.1db
+    // 截成「+9.3... / -11.1...」。固定宽 + sliderWrap flex:1，任意屏宽下标签/数值都单行完整。
+    width: 64,
     flexShrink: 0,
     textAlign: 'right',
   },
