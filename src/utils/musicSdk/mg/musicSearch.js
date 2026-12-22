@@ -168,8 +168,9 @@ export default {
                 break
               case 'ZQ24':
                 size = sizeFormate(type.asize ?? type.isize)
-                types.push({ type: 'hires', size })
-                _types.hires = {
+                // 【第 269 轮】对齐桌面端 2.12.7：ZQ24 就是 flac24bit（小标 24bit）
+                types.push({ type: 'flac24bit', size })
+                _types.flac24bit = {
                   size,
                 }
                 break

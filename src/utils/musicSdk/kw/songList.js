@@ -233,9 +233,10 @@ export default {
       for (let info of item.audios) {
         info.size = info.size?.toLocaleUpperCase()
         switch (info.bitrate) {
+          // 【第 269 轮】对齐桌面端 2.12.7：4000 档是 flac24bit（小标 24bit），不是 hires/master
           case '4000':
-            types.push({ type: 'hires', size: info.size })
-            _types.hires = {
+            types.push({ type: 'flac24bit', size: info.size })
+            _types.flac24bit = {
               size: info.size,
             }
             break
@@ -414,27 +415,10 @@ export default {
         if (info) {
           const size = info[4] ? info[4].toLocaleUpperCase() : null
           switch (info[2]) {
-            case '20900':
-              types.push({ type: 'master', size })
-              _types.master = {
-                size,
-              }
-              break
-            case '20501':
-              types.push({ type: 'atmos_plus', size })
-              _types.atmos_plus = {
-                size,
-              }
-              break
-            case '20201':
-              types.push({ type: 'atmos', size })
-              _types.atmos = {
-                size,
-              }
-              break
+            // 【第 269 轮】对齐桌面端 2.12.7：仅 24bit/SQ/HQ/128K 四档（4000→flac24bit），不合成 master/atmos
             case '4000':
-              types.push({ type: 'hires', size })
-              _types.hires = {
+              types.push({ type: 'flac24bit', size })
+              _types.flac24bit = {
                 size,
               }
               break

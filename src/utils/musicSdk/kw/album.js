@@ -44,26 +44,9 @@ export default {
         }
       }
       if (formats.includes('HIRFLAC')) {
-        types.push({ type: 'hires', size: null })
-        _types.hires = {
-          size: null,
-        }
-      }
-      if (formats.includes('ZPGA201')) {
-        types.push({ type: 'atmos', size: null })
-        _types.atmos = {
-          size: null,
-        }
-      }
-      if (formats.includes('ZPGA501')) {
-        types.push({ type: 'atmos_plus', size: null })
-        _types.atmos_plus = {
-          size: null,
-        }
-      }
-      if (formats.includes('ZPLY')) {
-        types.push({ type: 'master', size: null })
-        _types.master = {
+        // 【第 269 轮】对齐桌面端 2.12.7：HIRFLAC 就是 flac24bit（小标 24bit）；不再合成 atmos/master
+        types.push({ type: 'flac24bit', size: null })
+        _types.flac24bit = {
           size: null,
         }
       }

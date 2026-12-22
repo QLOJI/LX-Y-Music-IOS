@@ -51,8 +51,9 @@ export const filterMusicInfoList = (rawList) => {
           break
         case 'ZQ':
         case 'ZQ24':
-          types.push({ type: 'hires', size })
-          _types.hires = {
+          // 【第 269 轮】对齐桌面端 2.12.7：ZQ/ZQ24 就是 flac24bit（小标 24bit）
+          types.push({ type: 'flac24bit', size })
+          _types.flac24bit = {
             size,
           }
           break
@@ -110,8 +111,9 @@ export const filterMusicInfoListV5 = (rawList) => {
           break
         case 'ZQ':
         case 'ZQ24':
-          types.push({ type: 'hires', size })
-          _types.hires = { size }
+          // 【第 269 轮】对齐桌面端 2.12.7：ZQ/ZQ24 就是 flac24bit（小标 24bit）
+          types.push({ type: 'flac24bit', size })
+          _types.flac24bit = { size }
           break
       }
     })

@@ -41,22 +41,12 @@ export default {
         info = info.match(this.regExps.mInfo)
         if (info) {
           const size = info[4] ? info[4].toLocaleUpperCase() : null
+          // 【第 269 轮】与桌面端 2.12.7 规则一致：酷我只有 24bit/SQ/HQ/128K 四档
+          // （4000→flac24bit、2000→flac、320→320k、128→128k），不再合成 master/atmos。
           switch (info[2]) {
-            case '20900':
-              types.push({ type: 'master', size })
-              _types.master = { size }
-              break
-            case '20501':
-              types.push({ type: 'atmos_plus', size })
-              _types.atmos_plus = { size }
-              break
-            case '20201':
-              types.push({ type: 'atmos', size })
-              _types.atmos = { size }
-              break
             case '4000':
-              types.push({ type: 'hires', size })
-              _types.hires = { size }
+              types.push({ type: 'flac24bit', size })
+              _types.flac24bit = { size }
               break
             case '2000':
               types.push({ type: 'flac', size })
