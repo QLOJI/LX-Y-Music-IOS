@@ -6,7 +6,17 @@ import settingState from '@/store/setting/state'
 import commonState from '@/store/common/state'
 import StatusBar from '@/components/common/StatusBar'
 import { getStatusBarStyle } from '@/navigation/utils'
+import { notifyLiquidGlassContentChanged } from '@/utils/nativeModules/utils'
 // import { Dimensions, PixelRatio } from 'react-native'
+
+// 【第 268 轮】影响页面/玻璃背景观感的设置键：变更后要让玻璃放开返回后的冻结帧保持并重采
+const GLASS_BG_SETTING_KEYS: Array<keyof LX.AppSetting> = [
+  'theme.customBgPicPath',
+  'theme.picOpacity',
+  'theme.blur',
+  'theme.dynamicBg',
+  'theme.liquidGlass',
+]
 
 const syncStatusBar = (theme: LX.ActiveTheme) => {
   StatusBar.setBarStyle(theme.isDark ? 'light-content' : 'dark-content')
@@ -35,5 +45,10 @@ export default async(_setting: LX.AppSetting) => {
   }
 
   global.state_event.on('themeUpdated', syncStatusBar)
+  global.state_event.on('configUpdated', (keys) => {
+    if (keys.some((key) => GLASS_BG_SETTING_KEYS.includes(key as keyof LX.AppSetting))) {
+      notifyLiquidGlassContentChanged()
+    }
+  })
   applyTheme(await getTheme())
 }
