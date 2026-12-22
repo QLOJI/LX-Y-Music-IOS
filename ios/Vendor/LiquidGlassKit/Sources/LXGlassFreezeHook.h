@@ -117,6 +117,14 @@ typedef void (*LXGlassNavTransitionFn)(int active);
 void LXGlassSetNavTransitionFn(LXGlassNavTransitionFn fn);
 void LXGlassNotifyNavTransition(int active);
 
+//! Vendored addition（第 268 轮）: 背景内容变更桥（App → Kit）。
+//! 返回主界面后玻璃会「保持冻结帧」直到用户滚动（holdFrozenFrameAfterReturn），但动态背景
+//! 切换等不依赖滚动的内容变化发生时没有解锁点 —— 底栏透过的画面停在旧背景，轻滑一下才更新。
+//! App 在背景/主题变化时调用本桥：Kit 清掉保持门并复位节流，下一帧即按新内容重采。
+typedef void (*LXGlassContentChangedFn)(void);
+void LXGlassSetContentChangedFn(LXGlassContentChangedFn fn);
+void LXGlassNotifyContentChanged(void);
+
 #ifdef __cplusplus
 }
 #endif

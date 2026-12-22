@@ -89,3 +89,16 @@ void LXGlassNotifyNavTransition(int active) {
   if (!fn) return;
   fn(active);
 }
+
+// 【第 268 轮】背景内容变更桥的存储侧（口径同上：单写者、之后只读、主线程）。
+static LXGlassContentChangedFn LXGlassContentChangedHandler = NULL;
+
+void LXGlassSetContentChangedFn(LXGlassContentChangedFn fn) {
+  LXGlassContentChangedHandler = fn;
+}
+
+void LXGlassNotifyContentChanged(void) {
+  LXGlassContentChangedFn fn = LXGlassContentChangedHandler;
+  if (!fn) return;
+  fn();
+}

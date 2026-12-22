@@ -326,6 +326,10 @@ private final class GlassInstanceRegistry {
         LXGlassSetNavTransitionFn { active in
             GlassInstanceRegistry.shared.noteNavTransition(active: active != 0)
         }
+        // 【第 268 轮】背景内容变更：放开返回后的冻结帧保持门，立即按新内容重采。
+        LXGlassSetContentChangedFn {
+            GlassInstanceRegistry.shared.noteContentChanged()
+        }
     }
 
     /// JS 转场窗口的硬闸期限（窗口 420ms + 余量；每次开窗/续期都重新计时）。
@@ -337,6 +341,15 @@ private final class GlassInstanceRegistry {
         let now = CACurrentMediaTime()
         // JS 的窗口是 420ms；留 180ms 余量盖住最后几拍合成。
         navTransitionGateUntil = active ? now + 0.6 : now + 0.1
+    }
+
+    /// 【第 268 轮】动态背景 / 主题切换等「不依赖滚动的内容变化」：让在屏玻璃放开
+    /// holdFrozenFrameAfterReturn 并复位节流，下一帧就按新内容重采（此前要等用户滑一下）。
+    func noteContentChanged() {
+        for instance in instances.allObjects {
+            guard let glass = instance as? LiquidGlassView else { continue }
+            glass.invalidateContentHold()
+        }
     }
 
     /// 转场开始：这一屏的玻璃从这一刻起停止采景（不暂停渲染，画面保持静止）。
@@ -868,6 +881,14 @@ final class LiquidGlassView: MTKView {
     /// 【第 168 轮】滚动会话开始：清掉本实例的采景节流，让第一帧立刻能采。
     /// 只动节流账本，不动全局名额/档位（那两处各有唯一入口与契约计数）。
     fileprivate func primeLiveCapture() {
+        lastCaptureAt = 0
+        consecutiveUniformFrames = 0
+    }
+
+    /// 【第 268 轮】背景内容变了（动态背景 / 主题切换）：放开「返回后保持冻结帧」并复位采景节流，
+    /// 下一帧（≤33ms）按当前合成重采，不再等用户轻轻滑一下才更新。
+    fileprivate func invalidateContentHold() {
+        holdFrozenFrameAfterReturn = false
         lastCaptureAt = 0
         consecutiveUniformFrames = 0
     }
