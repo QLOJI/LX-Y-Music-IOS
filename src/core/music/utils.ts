@@ -489,10 +489,21 @@ export const clearLastTryQuality = (id: string) => {
 export const clearAllLastTryQuality = () => {
   lastTryQualityMap.clear()
 }
+// 【第 269 轮】酷我 / 咪咕与桌面端 2.12.7 同规则：没有客户端虚拟的 master / atmos，
+// 只有 24bit(flac24bit) / SQ(flac) / HQ(320k) / 128K 四档。用户偏好是 master / atmos / hires
+// 时这两家从 flac24bit 起降级，不把 master 传给音源；其它平台天梯不变。
+const NO_VIRTUAL_QUALITY_SOURCES: readonly string[] = ['kw', 'mg']
+const FLAC24BIT_LADDER: LX.Quality[] = ['flac24bit', 'flac', '320k', '128k']
 // 由「优先播放的音质」得到本次取流候选队列（固定天梯切片，忽略曲目 _qualitys）：
 // 从所选档开始逐级降级，前一档取不到就试下一档，128k 恒为最后兜底；未知档直落 128k。
 export const getTryQualityList = (highQuality: LX.Quality, _musicInfo: LX.Music.MusicInfoOnline): LX.Quality[] => {
-  const index = PLAY_LADDER.indexOf(normalizeQuality(highQuality))
+  const preferred = normalizeQuality(highQuality)
+  if (NO_VIRTUAL_QUALITY_SOURCES.includes(_musicInfo?.source)) {
+    const start = preferred == 'master' || preferred == 'atmos' || preferred == 'hires' ? 'flac24bit' : preferred
+    const index = FLAC24BIT_LADDER.indexOf(start)
+    return index < 0 ? ['128k'] : FLAC24BIT_LADDER.slice(index)
+  }
+  const index = PLAY_LADDER.indexOf(preferred)
   // 未知/不在梯内的档（如仅下载用的 192k）→ 直落 128k 兜底；绝不返回空链（空链 = 不发请求就失败）
   return index < 0 ? ['128k'] : PLAY_LADDER.slice(index)
 }
