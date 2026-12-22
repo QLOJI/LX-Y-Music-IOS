@@ -22,6 +22,8 @@ export const useAnimateNumber = (
   })
 
   useEffect(() => {
+    // 目标值与当前值相同（含首挂载逐行歌词实例化）不起动画、不刷 finished
+    if (Object.is(currentNumber.current, nextNumber)) return
     setFinished(false)
     Animated.timing(anim, {
       toValue: 1,

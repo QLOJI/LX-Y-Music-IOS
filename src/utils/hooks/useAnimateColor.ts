@@ -18,6 +18,8 @@ export const useAnimateColor = (color: string, duration = ANIMATION_DURATION) =>
   })
 
   useEffect(() => {
+    // 目标色与当前色相同（含首挂载逐行歌词实例化）不起动画、不刷 finished
+    if (currentColor.current === nextColor) return
     setFinished(false)
     Animated.timing(anim, {
       toValue: 1,
