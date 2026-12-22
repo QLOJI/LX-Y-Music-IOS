@@ -290,16 +290,20 @@ private final class LXSpatialPannerEngine {
     func processFrame(_ samples: inout [Float], activeChannels: Int) {
         guard activeChannels >= 2, sampleRate > 0 else { return }
 
-        let phaseStep = (Double.pi / 180.0) / (max(Double(speed) * 0.01, 0.1) * sampleRate)
+        // 【第 269 轮】与原生流式引擎两套实现对齐：speed 按「圈/分钟」（1~50 → 60s~1.2s 一圈），
+        // 距离用 1/(1+0.45·distance) 衰减（近场 ~0.96、远场 ~0.43），后向衰减下限 0.55、坡度 0.22。
+        // 旧算式（speed=25 约 90s 一圈、attenuation 恒 1）在 AVPlayer 路径上环绕速度/距离都听不出来。
+        let phaseStep = (2.0 * Double.pi * (max(Double(speed), 1.0) / 60.0)) / sampleRate
         let angle = Float(processedSamples * phaseStep)
         let x = sin(angle) * soundR
         let y = cos(angle) * soundR
         let z = cos(angle) * soundR
-        let attenuation: Float = 1
+        let distance = sqrt(x * x + y * y + z * z)
+        let attenuation: Float = 1 / (1 + 0.45 * distance)
         let normalizedX = max(-1, min(1, x / max(soundR, 0.0001)))
         let leftGain = attenuation * sqrt(0.5 * (1 - normalizedX))
         let rightGain = attenuation * sqrt(0.5 * (1 + normalizedX))
-        let backFactor = z > 0 ? max(0.72, 1 - 0.12 * z) : 1
+        let backFactor = z > 0 ? max(0.55, 1 - 0.22 * z) : 1
         let sidePreserve = 0.28 * attenuation
         let itdSamples = Int(round(abs(normalizedX) * Float(maxDelaySamples)))
 
