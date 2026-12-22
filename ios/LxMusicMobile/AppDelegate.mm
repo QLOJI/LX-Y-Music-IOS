@@ -27,6 +27,8 @@ extern "C" BOOL LXGlassNotifyWillFreeze(void);
 extern "C" void LXGlassNotifyFreezeInView(void *view, int recapture);
 extern "C" void LXGlassNotifyScreenSettled(void *view);
 extern "C" void LXGlassNotifyNavTransition(int active);
+// 【第 268 轮】背景内容变了（动态背景 / 主题切换）：放开玻璃「返回后保持冻结帧」，立刻重采当前画面。
+extern "C" void LXGlassNotifyContentChanged(void);
 
 @class SceneDelegate;
 #import <Security/Security.h>
@@ -8261,6 +8263,14 @@ RCT_EXPORT_METHOD(refreshLiquidGlassFrames) {
   });
 }
 
+// 【第 268 轮】背景内容变了（动态背景切换 / 主题切换）：让玻璃放开「返回后保持冻结帧」并立刻重采，
+// 否则不滚动一下的话底栏透过的永远是切换前那张旧背景（用户报的「轻滑一下就更新好了」）。
+RCT_EXPORT_METHOD(notifyLiquidGlassContentChanged) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    LXGlassNotifyContentChanged();
+  });
+}
+
 // 【第 160 轮】JS 转场窗口（beginNavTransitionWindow）：窗口内原生死死按住采景。
 // 只有 JS 知道整段窗口的确切起止，且不受「动画是否可见 / 快照式转场」影响。
 RCT_EXPORT_METHOD(setLiquidGlassNavTransition:(BOOL)active) {
@@ -8408,7 +8418,10 @@ RCT_REMAP_METHOD(getBlurredPic,
                  rejecter:(RCTPromiseRejectBlock)reject) {
   NSString *uri = [uriString isKindOfClass:[NSString class]] ? uriString : @"";
   CGFloat radius = MAX(0, blurRadius.doubleValue);
-  if (uri.length == 0 || radius <= 0) {
+  // 【第 268 轮】模糊度 0 也要落缓存：用户把「背景模糊度」调到 0 时此前整条缓存链路都被跳过
+  //（没有本地图、没有平均色）→ 进详情/设置页先画纯白底再等远程图解码 = 闪白。radius=0 直接
+  // 用原图写入本地缓存并同样算平均色。
+  if (uri.length == 0) {
     resolve(nil);
     return;
   }
@@ -8459,7 +8472,7 @@ RCT_REMAP_METHOD(getBlurredPic,
       return;
     }
 
-    UIImage *blurred = LXBlurredBackgroundImage(image, radius);
+    UIImage *blurred = radius > 0 ? LXBlurredBackgroundImage(image, radius) : image;
     NSData *output = UIImageJPEGRepresentation(blurred, 0.92);
     if (output.length == 0) {
       resolve(nil);
@@ -8492,7 +8505,7 @@ RCT_REMAP_METHOD(getBgPicColor,
                  rejecter:(RCTPromiseRejectBlock)reject) {
   NSString *uri = [uriString isKindOfClass:[NSString class]] ? uriString : @"";
   CGFloat radius = MAX(0, blurRadius.doubleValue);
-  if (uri.length == 0 || radius <= 0) {
+  if (uri.length == 0) {
     resolve(nil);
     return;
   }
@@ -8532,6 +8545,34 @@ RCT_REMAP_METHOD(getBgPicColor,
     }
     resolve(colorHex);
   });
+}
+
+// 【第 268 轮】同步查背景缓存：① 本地缓存图（模糊图 / blur=0 副本）是否已落盘 ② 平均色文件是否已有。
+// 只做一次 stat + 读几十字节文本，供 JS 在 push 前与页面首帧同步拿到 file:// 地址与平均色——
+// 等一次异步桥的 1~2 帧就是「进详情/设置页闪一下白」。
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getCachedBlurredPicSync:(NSString *)uriString blurRadius:(NSNumber *)blurRadius) {
+  NSString *uri = [uriString isKindOfClass:[NSString class]] ? uriString : @"";
+  CGFloat radius = MAX(0, blurRadius.doubleValue);
+  if (uri.length == 0) return nil;
+  NSString *cachePath = LXBlurredBackgroundCachePath(uri, radius);
+  if (cachePath.length == 0) return nil;
+  if (![[NSFileManager defaultManager] fileExistsAtPath:cachePath]) return nil;
+  return [NSURL fileURLWithPath:cachePath].absoluteString;
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getCachedBgPicColorSync:(NSString *)uriString blurRadius:(NSNumber *)blurRadius) {
+  NSString *uri = [uriString isKindOfClass:[NSString class]] ? uriString : @"";
+  CGFloat radius = MAX(0, blurRadius.doubleValue);
+  if (uri.length == 0) return nil;
+  NSString *cachePath = LXBlurredBackgroundCachePath(uri, radius);
+  if (cachePath.length == 0) return nil;
+  NSString *colorPath = LXBlurredBackgroundColorPath(cachePath);
+  if (colorPath.length == 0) return nil;
+  NSString *cachedColor = [NSString stringWithContentsOfFile:colorPath
+                                                   encoding:NSUTF8StringEncoding
+                                                      error:nil];
+  cachedColor = [cachedColor stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+  return cachedColor.length > 0 ? cachedColor : nil;
 }
 
 // 当前安装包的版本号（CFBundleShortVersionString，CI 构建时按日期注入，如 20260926）。
