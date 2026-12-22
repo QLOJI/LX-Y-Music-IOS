@@ -22,6 +22,7 @@ import settingState from '@/store/setting/state'
 import userState from '@/store/user/state'
 import CommentInput, { type CommentInputType, type ReplyInfo } from './components/CommentInput'
 import { sendComment, replyComment, deleteComment, type Comment } from './utils'
+import { useRecoverablePager } from '@/screens/Home/Views/useRecoverablePager'
 
 type ActiveId = 'hot' | 'new'
 
@@ -129,6 +130,14 @@ const getMusicInfo = (musicInfo: LX.Player.PlayMusic | null) => {
 }
 export default memo(({ componentId }: { componentId: string }) => {
   const pagerViewRef = useRef<PagerView>(null)
+  const activeIndexRef = useRef(0)
+  // 【第 268 轮】点「热门 / 最新」切页：库的 Manager 在 animating 闩锁卡住时直接丢弃
+  // 动画 setPage（此前只有左右滑能切、点按钮没反应）。复用 Home 的恢复链：
+  // 先非动画落回当前原生页清闩锁 → 动画 setPage → 没落页再非动画/重挂兜底。
+  const { pagerKey, requestPage, notifyPageSelected, onPageScroll, onPageScrollStateChanged } = useRecoverablePager(
+    pagerViewRef,
+    { navId: 'nav_comment', activeIndexRef, resyncOnEnter: false },
+  )
   // 横屏（iPad / 手机横屏）下热门与最新评论并排分栏，避免只在中间条带滑动切换
   const isHorizontal = useHorizontalMode()
   const [activeId, setActiveId] = useState<ActiveId>('hot')
@@ -165,13 +174,19 @@ export default memo(({ componentId }: { componentId: string }) => {
   }, [total, t])
 
   const toggleTab = useCallback((id: ActiveId) => {
+    const index = TABS.findIndex((tab) => tab == id)
+    if (index < 0) return
     setActiveId(id)
-    pagerViewRef.current?.setPage(TABS.findIndex((tab) => tab == id))
-  }, [])
+    activeIndexRef.current = index
+    requestPage(index)
+  }, [requestPage])
 
   const onPageSelected = useCallback(({ nativeEvent }: PagerViewOnPageSelectedEvent) => {
-    setActiveId(TABS[nativeEvent.position])
-  }, [])
+    const position = nativeEvent.position
+    activeIndexRef.current = position
+    notifyPageSelected(position)
+    setActiveId(TABS[position])
+  }, [notifyPageSelected])
 
   const refreshComment = useCallback(() => {
     if (!playerState.playMusicInfo.musicInfo) return
@@ -339,9 +354,12 @@ export default memo(({ componentId }: { componentId: string }) => {
             )
           : (
             <PagerView
+              key={pagerKey}
               ref={pagerViewRef}
+              initialPage={activeIndexRef.current}
               onPageSelected={onPageSelected}
-              // onPageScrollStateChanged={onPageScrollStateChanged}
+              onPageScroll={onPageScroll}
+              onPageScrollStateChanged={onPageScrollStateChanged}
               style={styles.pagerView}
             >
               <View collapsable={false} style={styles.pageStyle}>
@@ -377,6 +395,9 @@ export default memo(({ componentId }: { componentId: string }) => {
     activeId,
     musicInfo,
     onPageSelected,
+    onPageScroll,
+    onPageScrollStateChanged,
+    pagerKey,
     refreshComment,
     refreshKey,
     setHotTotal,
