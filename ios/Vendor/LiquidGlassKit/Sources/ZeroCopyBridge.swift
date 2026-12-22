@@ -23,6 +23,8 @@ class ZeroCopyBridge {
 
     /// 轮转缓冲数（见文件头注释）
     private static let bufferCount = 3
+    /// 采景每帧创建 CGContext 都要用；色彩空间全局复用一个（原先每帧新建）
+    private static let deviceRGBColorSpace = CGColorSpaceCreateDeviceRGB()
     private var pixelBuffers: [CVPixelBuffer?] = Array(repeating: nil, count: ZeroCopyBridge.bufferCount)
     private var cvTextures: [CVMetalTexture?] = Array(repeating: nil, count: ZeroCopyBridge.bufferCount)
     private var writeIndex = 0
@@ -107,7 +109,7 @@ class ZeroCopyBridge {
             height: height,
             bitsPerComponent: 8,
             bytesPerRow: bytesPerRow,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: Self.deviceRGBColorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
         ) else {
             return nil
