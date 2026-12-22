@@ -28,7 +28,9 @@ export const useBlurredPic = (
   const [avgColor, setAvgColor] = useState<string | null>(() => getCachedBgPicColor(uri, blurRadius))
 
   useEffect(() => {
-    if (!uri || blurRadius <= 0) {
+    // 【第 268 轮】模糊度 0 同样走本地缓存（原图副本 + 平均色）：此前 <=0 直接放弃缓存，
+    // 进详情/设置页首帧只能画纯白底 + 远程图解码 = 闪白。
+    if (!uri || blurRadius < 0) {
       setBlurredUri(null)
       setAvgColor(null)
       return

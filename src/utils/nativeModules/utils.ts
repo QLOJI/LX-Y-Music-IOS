@@ -117,6 +117,15 @@ export const setLiquidGlassNavTransition = (active: boolean): void => {
 }
 
 /**
+ * 【第 268 轮】背景内容变了（动态背景切换 / 主题切换）：放开玻璃「返回后保持冻结帧」，
+ * 让底栏/迷你播放器玻璃立刻按新背景重采，不再等用户轻滑一下才更新。
+ */
+export const notifyLiquidGlassContentChanged = (): void => {
+  if (!isIOS) return
+  UtilsModule.notifyLiquidGlassContentChanged?.()
+}
+
+/**
  * 把 RNN 的 Toast 浮层窗口提到 App 主窗口之上（2026-10-02 用户第 6 条）。
  *
  * 背景：RNN 的 overlay 不是普通视图，而是独立 UIWindow（RNNOverlayManager →
@@ -510,9 +519,22 @@ const rememberBlurredPic = (cacheKey: string, patch: { path?: string, color?: st
 
 /** 同步读取已知的「已模糊背景图」本地地址；尚未解析过 / 不可用时返回 null。 */
 export const getCachedBlurredPic = (uri: string | null | undefined, blurRadius: number): string | null => {
-  // 纯读取 JS 内存缓存，不要求原生方法就绪（原生不可用时缓存里也不会有值）
-  if (!uri || blurRadius <= 0) return null
-  return blurredPicCache.get(blurredPicCacheKey(uri, blurRadius))?.path || null
+  if (!uri) return null
+  const key = blurredPicCacheKey(uri, blurRadius)
+  const cached = blurredPicCache.get(key)?.path
+  if (cached) return cached
+  // 【第 268 轮】JS 内存未命中时同步问一次原生落盘缓存（仅 stat）：跨会话 / 被淘汰后也能在
+  // 首帧与 push 转场色里同步拿到本地图；模糊度 0 同样走这条链路（见原生 getBlurredPic）。
+  if (isIOS && typeof UtilsModule?.getCachedBlurredPicSync == 'function') {
+    try {
+      const path = UtilsModule.getCachedBlurredPicSync(uri, blurRadius) as string | null
+      if (typeof path == 'string' && path.length > 0) {
+        rememberBlurredPic(key, { path })
+        return path
+      }
+    } catch {}
+  }
+  return null
 }
 
 /**
@@ -521,13 +543,26 @@ export const getCachedBlurredPic = (uri: string | null | undefined, blurRadius: 
  * 纯白（浅色主题）与整屏模糊封面的实际背景色差明显就是「转场闪白」，用平均色代替即可消除。
  */
 export const getCachedBgPicColor = (uri: string | null | undefined, blurRadius: number): string | null => {
-  if (!isIOS || !uri || blurRadius <= 0) return null
-  return blurredPicCache.get(blurredPicCacheKey(uri, blurRadius))?.color ?? null
+  if (!isIOS || !uri) return null
+  const key = blurredPicCacheKey(uri, blurRadius)
+  const cached = blurredPicCache.get(key)?.color
+  if (cached) return cached
+  // 【第 268 轮】同步读原生落盘的平均色文件（几十字节）：push 派发那一刻就能用上背景色。
+  if (typeof UtilsModule?.getCachedBgPicColorSync == 'function') {
+    try {
+      const color = UtilsModule.getCachedBgPicColorSync(uri, blurRadius) as string | null
+      if (typeof color == 'string' && color.length > 0) {
+        rememberBlurredPic(key, { color })
+        return color
+      }
+    } catch {}
+  }
+  return null
 }
 
 /** 作废某张背景图的本地记录（缓存文件被删除、图片加载失败时调用），下次挂载会重新向原生索取。 */
 export const invalidateBlurredPic = (uri: string | null | undefined, blurRadius: number): void => {
-  if (!uri || blurRadius <= 0) return
+  if (!uri) return
   blurredPicCache.delete(blurredPicCacheKey(uri, blurRadius))
 }
 
@@ -540,7 +575,7 @@ export const invalidateBlurredPic = (uri: string | null | undefined, blurRadius:
  * 失败 / 原生未就绪 / 超时一律返回 null，调用方回退到 Image 的 blurRadius，不影响可用性。
  */
 export const getBlurredPic = async(uri: string, blurRadius: number): Promise<string | null> => {
-  if (!isIOS || !UtilsModule?.getBlurredPic || !uri || blurRadius <= 0) return null
+  if (!isIOS || !UtilsModule?.getBlurredPic || !uri || blurRadius < 0) return null
   const cacheKey = blurredPicCacheKey(uri, blurRadius)
   const cached = blurredPicCache.get(cacheKey)?.path
   if (cached) return cached
@@ -576,7 +611,7 @@ export const getBlurredPic = async(uri: string, blurRadius: number): Promise<str
  * 取不到（原生未就绪 / 计算失败）返回 null，调用方退回主题纯色，不影响可用性。
  */
 export const getBgPicColor = async(uri: string, blurRadius: number): Promise<string | null> => {
-  if (!isIOS || !UtilsModule?.getBgPicColor || !uri || blurRadius <= 0) return null
+  if (!isIOS || !UtilsModule?.getBgPicColor || !uri || blurRadius < 0) return null
   const cacheKey = blurredPicCacheKey(uri, blurRadius)
   const cached = blurredPicCache.get(cacheKey)?.color
   if (cached) return cached
