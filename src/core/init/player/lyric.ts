@@ -2,7 +2,7 @@ import { init as initLyricPlayer, toggleTranslation, toggleRoma, play, pause, st
 import playerState from '@/store/player/state'
 import { updateMetaData } from '@/plugins/player'
 import { setLastLyric } from '@/core/player/playInfo'
-import { getCurrentLyricLines, getLyricLineTextByTime, findLineIndexByTime, getCurrentLyricLine } from '@/plugins/lyric'
+import { getCurrentLyricLines, getCurrentLyricLinesRaw, getLyricLineTextByTime, findLineIndexByTime, getCurrentLyricLine } from '@/plugins/lyric'
 import { setNowPlayingCurrentLine, setNowPlayingLyrics, setNowPlayingLyricMusicId } from '@/utils/nativeModules/nowPlaying'
 // 【第 50 轮】开关切换时同时对齐第三条通路：卡片歌词区的状态文案（见 nowPlayingStatus.ts）
 import { syncNowPlayingStatusText } from './nowPlayingStatus'
@@ -215,7 +215,7 @@ export default async(setting: LX.AppSetting) => {
     if (playerState.isPlay || !playerState.musicInfo.id) return
     const seconds = Math.max(0, playerState.progress.nowPlayTime)
     if (seconds <= 0) return
-    const lines = getCurrentLyricLines()
+    const lines = getCurrentLyricLinesRaw()
     if (!lines.length) return
     const target = findLineIndexByTime(lines, seconds * 1000)
     const actual = getCurrentLyricLine()

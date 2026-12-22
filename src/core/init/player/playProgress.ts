@@ -6,7 +6,7 @@ import { getTimelineDuration } from '@/core/player/timeline'
 import { setCurrentTime, getDuration, getPosition, getPositionStamped, getPlaybackEngineState, isEngineOnMusic } from '@/plugins/player/utils'
 import { formatPlayTime2 } from '@/utils/common'
 import { savePlayInfo } from '@/utils/data'
-import { throttleBackgroundTimer } from '@/utils/tools'
+import { throttle } from '@/utils/tools'
 import BackgroundTimer from 'react-native-background-timer'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
@@ -62,8 +62,9 @@ const savePlayInfoNow = (liveTimeSeconds?: number) => {
   })
 }
 
-// 播放中的周期性落盘（2s 节流，第 75 轮确认必须保留后台执行能力）
-const delaySavePlayInfo = throttleBackgroundTimer(savePlayInfoNow, 2000)
+// 播放中的周期性落盘（2s 节流）：唯一调用点是前台 1s 校准 tick（后台由退后台边沿立即落盘），
+// 用普通 JS 定时器，避免 BackgroundTimer 每次触发申请后台任务断言
+const delaySavePlayInfo = throttle(savePlayInfoNow, 2000)
 
 /**
  * 【第 179 轮】位置快照的「过时」门槛。
