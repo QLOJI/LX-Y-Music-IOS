@@ -180,6 +180,9 @@ const MiniLyric = ({ onPress, style, maxHeight, bleedH = 0, visible = true }: Mi
   const appActive = useAppActive()
   const pageOnTop = ids.length === 0 || String(ids[ids.length - 1]?.name) === COMPONENT_IDS.playDetail
   const karaokeVisible = pageOnTop || navReturning
+  // 【第 271 轮】换行跟随回调读最新值用 ref（避免把 pageOnTop 塞进 followActiveLine 依赖）
+  const pageOnTopRef = useRef(pageOnTop)
+  pageOnTopRef.current = pageOnTop
   // 从后台回前台的首个跟随不要播滑动动画：后台期间行可能已经变了，
   // 回前台再滑一下会被看成小歌词「刷新/跳动」。首帧直接落位。
   const resumeInstantRef = useRef(false)
@@ -590,8 +593,9 @@ const MiniLyric = ({ onPress, style, maxHeight, bleedH = 0, visible = true }: Mi
       resumeInstantTimerRef.current = null
     }
     // 【第 173 轮】封面页不可见（歌词页在前台）时不跑换行跟随动画（隐藏页里白烧帧）。
+    // 【第 271 轮】被压栈页盖住（pageOnTop=false）同样按不可见处理。
     // 但仍做一次无动画落位：切回封面页的第一帧就已经在当前行，不会先露顶部再跳。
-    if (!visibleRef.current) {
+    if (!visibleRef.current || !pageOnTopRef.current) {
       cancelScroll()
       listRef.current?.scrollToOffset({ offset: getScrollOffset(index), animated: false })
       return

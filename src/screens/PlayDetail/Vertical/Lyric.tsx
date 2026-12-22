@@ -240,6 +240,10 @@ const LrcLine = memo(
       prevProps.isSmallWindow === nextProps.isSmallWindow &&
       // 【第 173 轮】页面可见性变化必须放行：否则隐藏/显示时无法启停逐字 rAF。
       prevProps.pageActive === nextProps.pageActive &&
+      // 【第 271 轮】被压栈页盖住（pageOnTop 翻转）必须放行当前行，才能停掉逐字 rAF；
+      // 非活跃行不受影响、无需放行。
+      (prevProps.pageOnTop === nextProps.pageOnTop ||
+        (prevProps.activeLine != nextProps.lineNum && nextProps.activeLine != nextProps.lineNum)) &&
       prevProps.lineWidth === nextProps.lineWidth
     )
   },

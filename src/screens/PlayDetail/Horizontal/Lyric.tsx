@@ -207,6 +207,9 @@ const LrcLine = memo(
       nextProps.activeLine != nextProps.lineNum &&
       prevProps.onPress === nextProps.onPress &&
       prevProps.wordsByIndex === nextProps.wordsByIndex &&
+      // 【第 271 轮】被压栈页盖住（pageOnTop 翻转）必须放行当前行，才能停掉逐字 rAF
+      (prevProps.pageOnTop === nextProps.pageOnTop ||
+        (prevProps.activeLine != nextProps.lineNum && nextProps.activeLine != nextProps.lineNum)) &&
       prevProps.lineWidth === nextProps.lineWidth
     )
   },
