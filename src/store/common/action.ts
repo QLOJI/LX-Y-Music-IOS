@@ -1,5 +1,6 @@
 import state, { type InitState } from './state'
 import { type COMPONENT_IDS } from '@/config/constant'
+import { notifyLiquidGlassContentChanged } from '@/utils/nativeModules/utils'
 
 export default {
   setFontSize(size: number) {
@@ -84,6 +85,8 @@ export default {
   setBgPic(pic: string | null) {
     state.bgPic = pic
     global.state_event.bgPicUpdated(pic)
+    // 【第 268 轮】动态背景切换：立刻放开液态玻璃的「返回后冻结帧」保持并重采，不等用户滑动
+    notifyLiquidGlassContentChanged()
   },
   setSourceNames(names: InitState['sourceNames']) {
     state.sourceNames = names

@@ -132,7 +132,9 @@ const guardPush = async(promise: Promise<string> | undefined, id: COMPONENT_IDS)
  * 平均色还没算出来）退回主题底色，与改动前行为一致。
  */
 const getPushBackgroundColor = (theme: LX.ActiveTheme) => {
-  const bgPic = commonState.bgPic || settingState.setting['theme.customBgPicPath']
+  // 【第 268 轮】取图顺序与 PageContent 对齐（自定义背景优先）；getCachedBgPicColor 现在
+  // 内存未命中时会同步读原生落盘的平均色文件，push 派发这一刻即可拿到（含模糊度 0）。
+  const bgPic = settingState.setting['theme.customBgPicPath'] || commonState.bgPic
   if (!bgPic) return theme['c-main-background']
   return getCachedBgPicColor(bgPic, Number(settingState.setting['theme.blur']) || 0) ?? theme['c-content-background']
 }
