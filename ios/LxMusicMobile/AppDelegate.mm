@@ -4216,7 +4216,11 @@ public:
     }
     windowSum_ = sum > 0 ? sum : 1.0f;
   }
-  void configure(double sampleRate) { sampleRate_ = sampleRate > 0 ? sampleRate : 44100.0; }
+  void configure(double sampleRate) {
+    sampleRate_ = sampleRate > 0 ? sampleRate : 44100.0;
+    interval_ = (int)(sampleRate_ / 60.0);
+    if (interval_ < 1) interval_ = 1;
+  }
   void reset() {
     ringPos_ = 0;
     sampleCount_ = 0;
@@ -4227,9 +4231,7 @@ public:
     ring_[ringPos_] = sample;
     ringPos_ = (ringPos_ + 1) & 255;
     sampleCount_ += 1;
-    int interval = (int)(sampleRate_ / 60.0);
-    if (interval < 1) interval = 1;
-    if (sampleCount_ < interval) return;
+    if (sampleCount_ < interval_) return;
     sampleCount_ = 0;
     computeSpectrum();
   }
@@ -4299,6 +4301,7 @@ private:
   float ring_[256] = {0};
   int ringPos_ = 0;
   int sampleCount_ = 0;
+  int interval_ = 735;
   float prevMagnitude_[128] = {0};
   float smoothing_ = 0.8f;
   float minDb_ = -100.0f;
@@ -5972,10 +5975,10 @@ static const int64_t LXResumeFadeStepMs = 40;
     // 时唯一还在高频转的轮询（歌词时钟早已按播放态 + 熄屏双闸停钟，第 23/42 轮）。
     // 【第 108 轮】等缓冲从「原地 sleep 轮询」改成**条件变量 + 有界等待**：任何一处
     // `_streamCondition` 信号都能立刻醒来（例如 seek / 恢复拍把环腾出空间），没有信号时
-    // 仍按原节拍（暂停 200ms / 播放 30ms）超时醒来 —— **行为与改动前逐字等价，只是不再死睡**。
+    // 仍按原节拍（暂停 200ms / 播放 250ms）超时醒来 —— 环深 10s，补货最多晚 250ms 不会欠载。
     // 现场：多次快速 seek / 拖到 0:00 之后「声音在放、进度条与暂停全失灵、播完不跳歌」。
     [_streamCondition lock];
-    [_streamCondition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:(self.manualPause ? 0.2 : 0.03)]];
+    [_streamCondition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:(self.manualPause ? 0.2 : 0.25)]];
     [_streamCondition unlock];
   }
 }
@@ -9511,8 +9514,26 @@ static void LXPagerHealTick(void) {
   LXPagerHealWalk(window, 0);
 }
 
+static void LXStopPagerHealTimer(void) {
+  if (LXPagerHealTimer == nil) return;
+  dispatch_source_cancel(LXPagerHealTimer);
+  LXPagerHealTimer = nil;
+}
+
 static void LXStartPagerHealTimer(void) {
   if (LXPagerHealTimer != nil) return;
+  // 【第 271 轮】退后台停表（原 2s 心跳在后台音频常驻期间整夜唤醒），回前台重启
+  static BOOL observersInstalled = NO;
+  if (!observersInstalled) {
+    observersInstalled = YES;
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
+      LXStopPagerHealTimer();
+    }];
+    [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
+      LXStartPagerHealTimer();
+    }];
+  }
   dispatch_queue_t queue = dispatch_queue_create("com.lxmusic.pager.heal", DISPATCH_QUEUE_SERIAL);
   dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
   // 300ms：用户点下去基本察觉不到「这一下没反应」，同时避免高频扫描整棵视图树。
@@ -9913,6 +9934,12 @@ static UIColor *LXAudioVisualizerParseColor(NSString *color) {
   if (shouldRun) {
     if (_displayLink == nil) {
       _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(handleVisualizerTick:)];
+      // 频谱数据 60Hz 发布：ProMotion 上锁 60 上限，避免 120Hz 重复绘同一帧
+      if (@available(iOS 15.0, *)) {
+        _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(30.0, 60.0, 60.0);
+      } else {
+        _displayLink.preferredFramesPerSecond = 60;
+      }
       [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
     }
   } else if (_displayLink != nil) {
