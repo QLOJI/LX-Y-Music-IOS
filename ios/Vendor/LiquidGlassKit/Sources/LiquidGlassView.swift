@@ -600,6 +600,9 @@ final class LiquidGlassView: MTKView {
     /// 都可能把「偏一段」的合成换上去。返回开始那一帧已经按 model 重锁过，内容就是当前
     /// 主界面；不动它就不会有任何偏移。用户一滚动立即解除，回到实时采景。
     private var holdFrozenFrameAfterReturn = false
+    /// 【第 269 轮】冻结/暂停期间背景内容变过（不透明度 / 模糊度 / 动态背景 / 主题切换）：
+    /// 返回时不再保持旧冻结帧，恢复后立即按当前合成重采（否则要等用户轻滑一下才更新）。
+    private var contentRefreshPending = false
 
     /// 【第 162 轮】采景基准尺寸连续多久没变才允许采景。底栏收起/展开由 React 逐帧改
     /// 宽度（布局驱动，presentation 与 model 一致），祖先动画门看不出来；这段时间采进去
@@ -885,9 +888,11 @@ final class LiquidGlassView: MTKView {
         consecutiveUniformFrames = 0
     }
 
-    /// 【第 268 轮】背景内容变了（动态背景 / 主题切换）：放开「返回后保持冻结帧」并复位采景节流，
-    /// 下一帧（≤33ms）按当前合成重采，不再等用户轻轻滑一下才更新。
+    /// 【第 268/269 轮】背景内容变了（动态背景 / 主题 / 不透明度 / 模糊度切换）：放开「返回后
+    /// 保持冻结帧」并复位采景节流，下一帧（≤33ms）按当前合成重采。若此刻正被压栈页盖住/冻结，
+    /// 记下 pending，返回结束时不再重新武装保持门（见 endNavigationFreeze / handleResumeFromPause）。
     fileprivate func invalidateContentHold() {
+        contentRefreshPending = true
         holdFrozenFrameAfterReturn = false
         lastCaptureAt = 0
         consecutiveUniformFrames = 0
@@ -1297,6 +1302,19 @@ final class LiquidGlassView: MTKView {
         if waitForScreenSettle {
             awaitingScreenSettleUntil = resumeNow + Self.screenSettleTimeout
         }
+        // 【第 269 轮】暂停/冻结期间背景内容变过（不透明度/模糊度/动态背景/主题）：不保持旧帧、
+        // 撤掉转场禁采门与静默窗，恢复后的第一帧干净采景立即接替（否则要等用户轻滑一下才更新）。
+        // 标记不在这里清：推迟到下一次冻结开始，避免 endNavigationFreeze 在本函数之后又把保持门武装回去。
+        let contentChangedWhilePaused = contentRefreshPending
+        if contentChangedWhilePaused {
+            holdFrozenFrameAfterReturn = false
+            forceRootCaptureOnNextResume = false
+            forceFreshFirstBackdropCapture = false
+            skipNextCaptureOnce = false
+            frozenFrameUsesBackdrop = false
+            awaitingScreenSettleUntil = 0
+            navigationAnimGateUntil = 0
+        }
         reentryLiveStartedAt = resumeNow
         scheduleReentryLiveExpiry()
         lastCaptureHadPartialBlack = false
@@ -1455,6 +1473,8 @@ final class LiquidGlassView: MTKView {
     /// 渲染档（syncRenderFrameRate）同样不动：暂停态与采景档无关，多调一次只是白算。
     func handlePauseForFreeze() {
         // 新的冻结（导航 / 退后台）会重采定格帧，返回后的“保持”不再需要。
+        // 上一轮的内容变更标记也在这次重新定格里消化掉。
+        contentRefreshPending = false
         holdFrozenFrameAfterReturn = false
         forceFreshFirstBackdropCapture = false
         frozenFrameUsesBackdrop = false
@@ -1760,6 +1780,8 @@ final class LiquidGlassView: MTKView {
     func beginNavigationFreeze(recapture: Bool) {
         guard !navigationFrozen else { return }
         // 新的转场接管：返回后的「保持冻结帧」到此结束（本次转场按自己的节奏走）。
+        // 上一轮遗留的内容变更标记也到此为止：本次冻结会按当前内容重新定格。
+        contentRefreshPending = false
         holdFrozenFrameAfterReturn = false
         // 上一屏刚结束的禁采窗口不能挡住这次的定格补采。
         awaitingScreenSettleUntil = 0
@@ -1784,7 +1806,13 @@ final class LiquidGlassView: MTKView {
                 if current is LiquidLensView { insideLens = true; break }
                 view = current.superview
             }
-            if !insideLens { holdFrozenFrameAfterReturn = true }
+            // 【第 269 轮】冻结期间内容变过（背景不透明度 / 模糊度等）：冻结帧已过期，不再保持它 ——
+            // 恢复后立刻重采当前合成，不再等用户轻滑一下。标记留到下一次冻结开始（beginNavigationFreeze /
+            // handlePauseForFreeze）才清：恢复路径可能先于或晚于本函数到达，两边都要看到它。
+            if contentRefreshPending {
+                holdFrozenFrameAfterReturn = false
+                lastCaptureAt = 0
+            } else if !insideLens { holdFrozenFrameAfterReturn = true }
         }
         navigationFrozen = false
     }
