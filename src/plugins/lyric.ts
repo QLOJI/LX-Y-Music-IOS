@@ -265,6 +265,9 @@ export const getCurrentLyricLines = (): Array<{ time: number, text: string }> =>
   return lrcTools.currentLines.map(l => ({ time: l.time, text: l.text }))
 }
 
+/** 当前歌词时间轴只读直引（不复制）：高频探针只读用它，免去每次 map 整份数组的分配。 */
+export const getCurrentLyricLinesRaw = (): Lines => lrcTools.currentLines
+
 /**
  * 把歌词重锚到给定音频位置（ms），播放中时【重启内部 ticker】从该位置继续推进，
  * 暂停中则只落行不推进——与上游 core/lyric.ts 的 syncLyricPosition 完全同构

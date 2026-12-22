@@ -1,5 +1,5 @@
 import BackgroundTimer from 'react-native-background-timer'
-import { Platform } from 'react-native'
+import { AppState, Platform } from 'react-native'
 import settingState from '@/store/setting/state'
 import {
   getNativeFlacDuration,
@@ -187,13 +187,23 @@ const debounceUpdateMetaInfoTools = {
     // let delayTimer = null
     let isDelayRun = false
     let timer: number | null = null
+    let timerPlain = false
     let _musicInfo: LX.Player.MusicInfo | null = null
     let _lyric: string | undefined
     let _isPlaying: boolean | undefined
+    // 【第 271 轮】前台用普通 JS 定时器（不申请后台任务断言），后台仍需控制中心歌词更新走 BackgroundTimer
+    const setScheduledTimeout = (cb: () => void, ms: number) => {
+      timerPlain = AppState.currentState === 'active'
+      return timerPlain ? (setTimeout(cb, ms) as unknown as number) : BackgroundTimer.setTimeout(cb, ms)
+    }
+    const clearScheduledTimeout = (id: number) => {
+      if (timerPlain) clearTimeout(id)
+      else BackgroundTimer.clearTimeout(id)
+    }
     return (musicInfo: LX.Player.MusicInfo, lyric?: string, isPlaying?: boolean) => {
       // console.log('debounceUpdateMetaInfoTools', musicInfo)
       if (timer) {
-        BackgroundTimer.clearTimeout(timer)
+        clearScheduledTimeout(timer)
         timer = null
       }
       // if (delayTimer) {
@@ -207,7 +217,7 @@ const debounceUpdateMetaInfoTools = {
         // 冷却窗口内的更新（含每行歌词 → 控制中心）下一拍立即合并推送：
         // 此前这里也是 500ms,且每行歌词都会重置定时器,歌词密集时控制中心
         // 要等出 500ms 空隙才更新,表现为歌词滞后音乐 1~2s
-        timer = BackgroundTimer.setTimeout(() => {
+        timer = setScheduledTimeout(() => {
           timer = null
           let musicInfo = _musicInfo
           let lyric = _lyric
@@ -222,7 +232,7 @@ const debounceUpdateMetaInfoTools = {
       } else {
         isDelayRun = true
         void fn(musicInfo, lyric, isPlaying)
-        BackgroundTimer.setTimeout(() => {
+        setScheduledTimeout(() => {
           // delayTimer = null
           isDelayRun = false
         }, 500)
