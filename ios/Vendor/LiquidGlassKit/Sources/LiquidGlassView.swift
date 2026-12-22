@@ -603,6 +603,8 @@ final class LiquidGlassView: MTKView {
     /// 【第 269 轮】冻结/暂停期间背景内容变过（不透明度 / 模糊度 / 动态背景 / 主题切换）：
     /// 返回时不再保持旧冻结帧，恢复后立即按当前合成重采（否则要等用户轻滑一下才更新）。
     private var contentRefreshPending = false
+    /// 【第 270 轮】隐藏期刷新冻结帧的调度句柄（新变更到来时取消重排）
+    private var contentRefreshWork: DispatchWorkItem?
 
     /// 【第 162 轮】采景基准尺寸连续多久没变才允许采景。底栏收起/展开由 React 逐帧改
     /// 宽度（布局驱动，presentation 与 model 一致），祖先动画门看不出来；这段时间采进去
@@ -888,14 +890,64 @@ final class LiquidGlassView: MTKView {
         consecutiveUniformFrames = 0
     }
 
-    /// 【第 268/269 轮】背景内容变了（动态背景 / 主题 / 不透明度 / 模糊度切换）：放开「返回后
-    /// 保持冻结帧」并复位采景节流，下一帧（≤33ms）按当前合成重采。若此刻正被压栈页盖住/冻结，
-    /// 记下 pending，返回结束时不再重新武装保持门（见 endNavigationFreeze / handleResumeFromPause）。
+    /// 【第 268~270 轮】背景内容变了（动态背景 / 主题 / 不透明度 / 模糊度切换）。
+    /// - 玻璃可见时：放开「返回后保持冻结帧」并复位节流，下一帧（≤33ms）实时采景；
+    /// - 玻璃正被压栈页盖住（paused，不可见）：返回时硬切新帧会在屏幕上闪一下，改为
+    ///   趁隐藏静默刷新冻结帧（scheduleHiddenContentRefresh），返回后看到的已是新背景。
     fileprivate func invalidateContentHold() {
         contentRefreshPending = true
-        holdFrozenFrameAfterReturn = false
-        lastCaptureAt = 0
         consecutiveUniformFrames = 0
+        guard isPaused else {
+            holdFrozenFrameAfterReturn = false
+            lastCaptureAt = 0
+            return
+        }
+        scheduleHiddenContentRefresh()
+    }
+
+    /// 【第 270 轮】隐藏期刷新冻结帧的节拍：背景不透明度/模糊度改完 React 重绘、模糊缓存
+    /// 生成或远程图加载都是异步的，所以拖完滑块后按 0.08/0.35/0.9/1.8s 补刷几拍；期间
+    /// 再有新变更会把整条时间表取消重排（节流/防抖）。玻璃仍 paused 且不可见才动手。
+    private func scheduleHiddenContentRefresh(_ attempt: Int = 0) {
+        contentRefreshWork?.cancel()
+        contentRefreshWork = nil
+        let delays: [TimeInterval] = [0.08, 0.35, 0.9, 1.8]
+        guard attempt < delays.count else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.contentRefreshWork = nil
+            guard self.contentRefreshPending, self.isPaused, self.window != nil else { return }
+            self.refreshFrozenFrameWhileHidden()
+            self.scheduleHiddenContentRefresh(attempt + 1)
+        }
+        contentRefreshWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delays[attempt], execute: work)
+    }
+
+    /// 压栈页还盖着时静默重采冻结帧：和 refreshFrozenFrame 同一套「复位节流 + 采一帧 +
+    /// 同步 draw，不改 isPaused」，额外临时放行 navigationFrozen / 转场禁采门（压栈期间
+    /// 它们一直按着），采完把 frozenFrameUsesBackdrop 标成 true，返回时按正常冻结帧路径
+    /// 保留它，不再在 resume 那一拍换图。
+    private func refreshFrozenFrameWhileHidden() {
+        guard isPaused, window != nil else { return }
+        let allowWas = allowCaptureDuringTransition
+        allowCaptureDuringTransition = true
+        skipNextCaptureOnce = false
+        holdFrozenFrameAfterReturn = false
+        forceRootCaptureOnce = false
+        lastCaptureAt = 0
+        freezeCaptureRetryRemaining = 0
+        acceptNextCleanCapture = true
+        forceFreshFirstBackdropCapture = true
+        captureBackground()
+        frozenFrameUsesBackdrop = true
+        // 采景落地会自增 textureRevision → draw() 的去重呈现自然放行，不必（也不能多写一处）
+        // 复位 hasPresentedFrame（契约钉死恰好 4 处）。
+        let autoCaptureEnabled = autoCapture
+        autoCapture = false
+        draw(bounds)
+        autoCapture = autoCaptureEnabled
+        allowCaptureDuringTransition = allowWas
     }
 
     /// Whether to automatically capture superview on each frame.
