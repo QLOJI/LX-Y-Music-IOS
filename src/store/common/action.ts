@@ -59,9 +59,12 @@ export default {
     }
   },
   setNavActiveId(id: InitState['navActiveId']) {
+    const changed = state.navActiveId !== id
     state.navActiveId = id
     if (id != 'nav_setting' && id != 'nav_play_history') state.lastNavActiveId = id
     global.state_event.navActiveIdUpdated(id)
+    // 【第 273 轮】切 tab / 切页后玻璃背后的内容变了：放开冻结帧保持并立刻重采
+    if (changed) notifyLiquidGlassContentChanged()
   },
   /**
    * 在不改变 navActiveId 的前提下，重新广播一次「当前导航 id」。
