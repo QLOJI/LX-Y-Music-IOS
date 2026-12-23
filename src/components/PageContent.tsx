@@ -10,6 +10,7 @@ import { useBlurredPic } from '@/utils/hooks/useBlurredPic'
 
 import { useSettingValue } from '@/store/setting/hook'
 import { designMotion } from '@/theme/DesignTokens'
+import { notifyLiquidGlassContentChanged } from '@/utils/nativeModules/utils'
 interface Props {
   children: React.ReactNode
   // 进入该页面时，动态背景从底色平滑淡入到完整背景（用于从迷你播放器进入详情页，
@@ -78,6 +79,18 @@ export default ({ children, backgroundFadeIn = false }: Props) => {
     return () => { cancelAnimationFrame(raf) }
   }, [])
 
+  // 【第 273 轮】动态背景的预取/模糊缓存是异步的：真实背景图就绪后再通知玻璃重采一次
+  const glassNotifyReadyRef = useRef(false)
+  useEffect(() => {
+    if (!glassNotifyReadyRef.current) {
+      glassNotifyReadyRef.current = true
+      return
+    }
+    if (!pic) return
+    const timer = setTimeout(() => { notifyLiquidGlassContentChanged() }, 60)
+    return () => { clearTimeout(timer) }
+  }, [pic, blurredPicUri])
+
   const contentComponent = useMemo(() => {
     return (
       <View style={{ flex: 1, overflow: 'hidden' }}>
@@ -117,6 +130,8 @@ export default ({ children, backgroundFadeIn = false }: Props) => {
             // 缓存文件被「清理缓存」删掉等异常情况：回退到原方案（远程图 + blurRadius），
             // 自愈而不会留下一块空白底。
             onError={blurredPicUri ? handleBlurredPicError : undefined}
+            // 【第 273 轮】背景图真正加载完成后通知玻璃重采（此时画面才是新背景）
+            onLoad={pic ? () => { notifyLiquidGlassContentChanged() } : undefined}
           >
             {pic ? (
               <View
