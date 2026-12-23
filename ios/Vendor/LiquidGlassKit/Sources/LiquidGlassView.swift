@@ -612,6 +612,8 @@ final class LiquidGlassView: MTKView {
     private var contentRefreshPending = false
     /// 【第 270 轮】隐藏期刷新冻结帧的调度句柄（新变更到来时取消重排）
     private var contentRefreshWork: DispatchWorkItem?
+    /// 【第 273 轮】返回后冻结帧保持的限时解封句柄
+    private var frozenHoldReleaseWork: DispatchWorkItem?
 
     /// 【第 162 轮】采景基准尺寸连续多久没变才允许采景。底栏收起/展开由 React 逐帧改
     /// 宽度（布局驱动，presentation 与 model 一致），祖先动画门看不出来；这段时间采进去
@@ -1886,9 +1888,27 @@ final class LiquidGlassView: MTKView {
             if contentRefreshPending {
                 holdFrozenFrameAfterReturn = false
                 lastCaptureAt = 0
-            } else if !insideLens { holdFrozenFrameAfterReturn = true }
+            } else if !insideLens {
+                holdFrozenFrameAfterReturn = true
+                scheduleFrozenHoldRelease()
+            }
         }
         navigationFrozen = false
+    }
+
+    /// 【第 273 轮】返回结束后的冻结帧保持限时解封：转场 + 0.3s 沉降窗过去后自动放开，
+    /// 由 live 采景自我校正（返回后切 tab / 页面内容变化时不必等用户轻滑才更新；
+    /// 内容未变则重采到的与冻结帧同画面，无可见差异）。
+    private func scheduleFrozenHoldRelease() {
+        frozenHoldReleaseWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.frozenHoldReleaseWork = nil
+            self.holdFrozenFrameAfterReturn = false
+            self.lastCaptureAt = 0
+        }
+        frozenHoldReleaseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     /// App 在目标页 viewDidAppear 时调进来：这一屏的转场已经结束（再等两帧落地）。
