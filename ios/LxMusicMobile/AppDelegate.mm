@@ -9934,12 +9934,7 @@ static UIColor *LXAudioVisualizerParseColor(NSString *color) {
   if (shouldRun) {
     if (_displayLink == nil) {
       _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(handleVisualizerTick:)];
-      // 频谱数据 60Hz 发布：ProMotion 上锁 60 上限，避免 120Hz 重复绘同一帧
-      if (@available(iOS 15.0, *)) {
-        _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(30.0, 60.0, 60.0);
-      } else {
-        _displayLink.preferredFramesPerSecond = 60;
-      }
+      // 【第 272 轮】不设帧率上限：对齐桌面端 rAF 按屏幕刷新率逐帧绘制（原 30~60 区间会被系统降到 30 掉帧）
       [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
     }
   } else if (_displayLink != nil) {
