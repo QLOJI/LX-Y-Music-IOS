@@ -956,11 +956,14 @@ final class LiquidGlassView: MTKView {
         allowCaptureDuringTransition = true
         skipNextCaptureOnce = false
         holdFrozenFrameAfterReturn = false
-        forceRootCaptureOnce = false
+        // 【第 275 轮】走 model 根视图采景：转场中 CABackdrop 按屏幕坐标采样会带上页面位移动画，
+        // 玻璃里背景会左右漂移；根视图渲染 model 层树与转场位移无关，且不触发
+        // drawHierarchy(afterScreenUpdates:true) 的整屏强制提交（push 转场卡顿来源）。
+        forceRootCaptureOnce = true
         lastCaptureAt = 0
         freezeCaptureRetryRemaining = 0
         acceptNextCleanCapture = true
-        forceFreshFirstBackdropCapture = true
+        forceFreshFirstBackdropCapture = false
         captureBackground()
         frozenFrameUsesBackdrop = true
         // 采景落地会自增 textureRevision → draw() 的去重呈现自然放行，不必（也不能多写一处）
