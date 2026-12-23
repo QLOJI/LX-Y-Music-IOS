@@ -4311,6 +4311,8 @@ private:
 @implementation StreamingFlacPlayerModule {
   std::unique_ptr<LXStreamingPlanarPCMBuffer> _pcmBuffer;
   LXNativeAudioVisualizerAnalyzer _visualizerAnalyzer;
+  // 【第 273 轮】分析器喂入在渲染回调、配置/重置在解码线程，用 try-lock 互斥（音频线程不阻塞）
+  std::atomic<bool> _visualizerAnalyzerBusy{false};
   std::atomic<int64_t> _renderedFrames;
   std::atomic<bool> _sourceRenderingEnabled;
   std::atomic<bool> _streamFinished;
@@ -5626,6 +5628,18 @@ static NSString *LXAudioRouteOutputIdentity(AVAudioSessionRouteDescription *rout
         channelPointers[channel][frame] = fmaxf(fminf(channelPointers[channel][frame], 1.0f), -1.0f);
       }
     }
+
+    // 【第 273 轮】可视化改在渲染回调（真正出声的采样）里喂分析器：频谱节拍与声音同步。
+    // 旧实现在解码侧喂（环形缓冲 ~10s 深，频谱跑在声音前面且随解码成块跳）。
+    if (LXAudioVisualizerShouldAnalyze() && activeChannels > 0 &&
+        !_visualizerAnalyzerBusy.exchange(true, std::memory_order_acquire)) {
+      float *left = channelPointers[0];
+      float *right = activeChannels > 1 ? channelPointers[1] : left;
+      for (NSUInteger sample = 0; sample < (NSUInteger)framesRead; sample++) {
+        _visualizerAnalyzer.feed((left[sample] + right[sample]) * 0.5f);
+      }
+      _visualizerAnalyzerBusy.store(false, std::memory_order_release);
+    }
   }
 
   _renderedFrames.fetch_add((int64_t)framesRead, std::memory_order_acq_rel);
@@ -6092,15 +6106,6 @@ static const int64_t LXResumeFadeStepMs = 40;
       float right = (frontRight + centerGain * center + backGain * backRight + lfeGain * lfe) * 0.5f;
       mixedPointers[0][sample] = (float)LXClampDouble(left, -1.0, 1.0);
       if (outChannels > 1) mixedPointers[1][sample] = (float)LXClampDouble(right, -1.0, 1.0);
-    }
-  }
-
-  // 【第 263 轮】可视化开启时把下混后的立体声混成单声道喂给分析器（只读，不改输出）
-  if (LXAudioVisualizerShouldAnalyze() && outChannels > 0) {
-    float *left = mixedPointers[0];
-    float *right = outChannels > 1 ? mixedPointers[1] : left;
-    for (NSUInteger sample = 0; sample < playableFrames; sample++) {
-      _visualizerAnalyzer.feed((left[sample] + right[sample]) * 0.5f);
     }
   }
 
@@ -6762,8 +6767,10 @@ RCT_REMAP_METHOD(getState, getStreamStateWithResolver:(RCTPromiseResolveBlock)re
   self.channels = streamInfo->channels > 0 ? (NSUInteger)streamInfo->channels : 1;
   // 解码侧按源声道数解；引擎图 / 环形缓冲固定立体声（多声道在写入前下混）
   self.outputChannels = 2;
+  while (_visualizerAnalyzerBusy.exchange(true, std::memory_order_acquire)) {}
   _visualizerAnalyzer.configure(self.sampleRate);
   _visualizerAnalyzer.reset();
+  _visualizerAnalyzerBusy.store(false, std::memory_order_release);
   self.bitsPerSample = streamInfo->bits_per_sample;
   self.totalSamples = (int64_t)streamInfo->total_samples;
   self.duration = streamInfo->total_samples > 0 && streamInfo->sample_rate > 0
