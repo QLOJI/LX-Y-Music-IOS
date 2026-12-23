@@ -471,8 +471,23 @@ private final class GlassInstanceRegistry {
         for instance in instances.allObjects {
             guard let glass = instance as? LiquidGlassView, glass.window === window else { continue }
             let base = glass.captureExclusionView ?? (glass.superview as? LiquidGlassEffectView) ?? glass
-            let root = Self.resolveExclusionRoot(base, glassBounds: glass.bounds)
-            if seen.insert(ObjectIdentifier(root)).inserted { roots.append(root) }
+            // 【第 276 轮】从 base 逐级向上收集「够小」的祖先（不超过玻璃外观 + 96pt），
+            // 最后只留最外层的那个：迷你播放器（base=glassHost→container→wrapper）与
+            // Tab 栏（base=bar 容器→wrapper）都能连前景整块藏住；到整屏/列表大容器即停。
+            let maxW = glass.bounds.width + 96
+            let maxH = glass.bounds.height + 96
+            var node: UIView? = base
+            var depth = 0
+            var topmost: UIView?
+            while depth < 4, let cur = node {
+                let b = cur.bounds
+                if b.width <= 1 || b.height <= 1 { break }
+                if b.width > maxW || b.height > maxH { break }
+                topmost = cur
+                node = cur.superview
+                depth += 1
+            }
+            if let root = topmost, seen.insert(ObjectIdentifier(root)).inserted { roots.append(root) }
         }
         return roots.filter { view in !roots.contains { $0 !== view && view.isDescendant(of: $0) } }
     }
@@ -1666,7 +1681,15 @@ final class LiquidGlassView: MTKView {
                 let hiddenRoots = GlassInstanceRegistry.shared.exclusionRoots(in: win).filter { !$0.layer.isHidden }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                for root in hiddenRoots { root.layer.isHidden = true }
+                // 【第 276 轮】layer.render(in:) 不吃 layer.isHidden（iOS ≤26.1 根视图补采时
+                // 迷你播放器的歌名/歌词会被画进背景纹理再折射成重影）：除隐藏外再临时把
+                // 排除根挪出渲染视口，restore 在 commit 之前，屏幕无感。
+                var savedTransforms: [(layer: CALayer, transform: CATransform3D)] = []
+                for root in hiddenRoots {
+                    root.layer.isHidden = true
+                    savedTransforms.append((root.layer, root.layer.transform))
+                    root.layer.transform = CATransform3DConcat(root.layer.transform, CATransform3DMakeTranslation(-100000, 0, 0))
+                }
 
                 // Transform to render the portion of root view under our capture rect:
                 context.scaleBy(x: scaleCoefficient, y: scaleCoefficient)
@@ -1696,7 +1719,10 @@ final class LiquidGlassView: MTKView {
                     capturedIsUniform = self.analyzeCapture(buffer, now: captureStartedAt)
                 }
 
-                for root in hiddenRoots { root.layer.isHidden = false }
+                for item in savedTransforms {
+                    item.layer.transform = item.transform
+                    item.layer.isHidden = false
+                }
                 CATransaction.commit()
             }
         }
