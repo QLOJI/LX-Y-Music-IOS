@@ -503,7 +503,14 @@ private final class GlassInstanceRegistry {
     /// 不是同一个采样源：返回后第一次横向滑动解锁、第一帧 live 接替时发生换源，用户看到
     /// 就是「玻璃闪一下」。现在冻结帧统一在推页时按 **live 同源**采（见 beginNavigationFreeze），
     /// 返回期间由 holdFrozenFrameAfterReturn 保持，解锁时换的是同源同内容的帧，不再闪。
-    func refreshFrozenFrames() {}
+    /// 【第 272 轮】返回开始（viewWillAppear / JS pop 前刷新钩子）：有待刷新内容的暂停态玻璃
+    /// 立即重排隐藏期补刷（第 170 轮的空实现保留历史见上方注释；这里只补内容刷新，不重采冻结帧）。
+    func refreshFrozenFrames() {
+        for instance in instances.allObjects {
+            guard let glass = instance as? LiquidGlassView else { continue }
+            glass.restartHiddenContentRefreshIfNeeded()
+        }
+    }
 }
 
 final class LiquidGlassView: MTKView {
@@ -911,17 +918,30 @@ final class LiquidGlassView: MTKView {
     private func scheduleHiddenContentRefresh(_ attempt: Int = 0) {
         contentRefreshWork?.cancel()
         contentRefreshWork = nil
-        let delays: [TimeInterval] = [0.08, 0.35, 0.9, 1.8]
+        // 【第 272 轮】返回转场开头几拍（0.04~0.35s）加密补刷：越早在转场露出前换好帧越看不到更新
+        let delays: [TimeInterval] = [0.04, 0.1, 0.2, 0.35, 0.6, 0.9, 1.8]
         guard attempt < delays.count else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.contentRefreshWork = nil
-            guard self.contentRefreshPending, self.isPaused, self.window != nil else { return }
+            guard self.contentRefreshPending, self.isPaused else { return }
+            // 被压栈页覆盖期间视图移出窗口（window == nil）无法采景：继续等下一拍，入窗后由本链/重入窗口钩子接上
+            if self.window == nil {
+                self.scheduleHiddenContentRefresh(attempt + 1)
+                return
+            }
             self.refreshFrozenFrameWhileHidden()
             self.scheduleHiddenContentRefresh(attempt + 1)
         }
         contentRefreshWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delays[attempt], execute: work)
+    }
+
+    /// 【第 272 轮】返回转场第一拍（重新入窗口 / viewWillAppear 刷新钩子）仍有待刷新内容时，
+    /// 重排隐藏期补刷链：在转场露出玻璃之前把冻结帧换成新背景。
+    fileprivate func restartHiddenContentRefreshIfNeeded() {
+        guard contentRefreshPending, isPaused else { return }
+        scheduleHiddenContentRefresh()
     }
 
     /// 压栈页还盖着时静默重采冻结帧：和 refreshFrozenFrame 同一套「复位节流 + 采一帧 +
@@ -1077,6 +1097,8 @@ final class LiquidGlassView: MTKView {
         // 移出窗口（本屏被压栈页覆盖）不做任何事：暂停与否由 JS 省电门（paused）唯一决定，
         // 第 61 轮起本类没有任何「自行暂停 / 自行恢复」的记账（见 reentryLiveStartedAt 注释）。
         guard window != nil else { return }
+        // 【第 272 轮】被压栈页盖住期间改过背景/主题（补刷因移出窗口没跑）：重入窗口即重排补刷
+        restartHiddenContentRefreshIfNeeded()
         // 【第 67 轮】重新入层级：CAMetalLayer 上的内容可能随上一次移出窗口一并没掉，
         // 「与上一帧相同 ⇒ 跳过」这个前提在这里不成立 —— 强制下一帧 present 一次
         hasPresentedFrame = false
