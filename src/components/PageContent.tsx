@@ -79,17 +79,16 @@ export default ({ children, backgroundFadeIn = false }: Props) => {
     return () => { cancelAnimationFrame(raf) }
   }, [])
 
-  // 【第 273 轮】动态背景的预取/模糊缓存是异步的：真实背景图就绪后再通知玻璃重采一次
-  const glassNotifyReadyRef = useRef(false)
+  // 【第 273/275 轮】动态背景的预取/模糊缓存是异步的：真实背景图就绪后再通知玻璃重采一次。
+  // 只在「本页挂载后背景外观真的变过（图/模糊度/不透明度）」时才通知：新压栈页面带着
+  // 同一张背景挂载不通知，否则会在 push 转场里触发 Home 玻璃重采造成卡顿。
+  const bgAppearanceKey = `${pic ?? ''}|${BLUR_RADIUS}|${picOpacity}`
+  const initialBgKeyRef = useRef(bgAppearanceKey)
   useEffect(() => {
-    if (!glassNotifyReadyRef.current) {
-      glassNotifyReadyRef.current = true
-      return
-    }
-    if (!pic) return
+    if (!pic || bgAppearanceKey === initialBgKeyRef.current) return
     const timer = setTimeout(() => { notifyLiquidGlassContentChanged() }, 60)
     return () => { clearTimeout(timer) }
-  }, [pic, blurredPicUri])
+  }, [pic, blurredPicUri, bgAppearanceKey])
 
   const contentComponent = useMemo(() => {
     return (
@@ -130,8 +129,8 @@ export default ({ children, backgroundFadeIn = false }: Props) => {
             // 缓存文件被「清理缓存」删掉等异常情况：回退到原方案（远程图 + blurRadius），
             // 自愈而不会留下一块空白底。
             onError={blurredPicUri ? handleBlurredPicError : undefined}
-            // 【第 273 轮】背景图真正加载完成后通知玻璃重采（此时画面才是新背景）
-            onLoad={pic ? () => { notifyLiquidGlassContentChanged() } : undefined}
+            // 【第 273/275 轮】背景图真正加载完成后通知玻璃重采（仅本页挂载后换过背景时才通知）
+            onLoad={pic ? () => { if (bgAppearanceKey !== initialBgKeyRef.current) notifyLiquidGlassContentChanged() } : undefined}
           >
             {pic ? (
               <View
