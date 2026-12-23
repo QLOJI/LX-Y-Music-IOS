@@ -2,7 +2,7 @@ import { Platform, requireNativeComponent, StyleSheet, View, type StyleProp, typ
 import { useTheme } from '@/store/theme/hook'
 import { useIsPlay } from '@/store/player/hook'
 import { useSettingValue } from '@/store/setting/hook'
-import { useAppActive, usePlayDetailOnTop } from '@/store/common/hook'
+import { useAppActive, useNavTransitioning, usePlayDetailOnTop } from '@/store/common/hook'
 
 interface NativeAudioVisualizerProps {
   color?: string
@@ -26,6 +26,7 @@ export default () => {
   const enable = useSettingValue('player.audioVisualization')
   // 被压栈页盖住（页面仍在窗口树里）/ 退后台/非 active 时停频谱 FFT 与 60fps 重绘
   const playDetailOnTop = usePlayDetailOnTop()
+  const transitioning = useNavTransitioning()
   const appActive = useAppActive()
 
   if (!NativeAudioVisualizer || !enable) return null
@@ -35,7 +36,7 @@ export default () => {
       <NativeAudioVisualizer
         style={styles.canvas}
         color={theme['c-primary-light-200-alpha-800']}
-        active={isPlay && playDetailOnTop && appActive}
+        active={isPlay && (playDetailOnTop || transitioning) && appActive}
       />
     </View>
   )
