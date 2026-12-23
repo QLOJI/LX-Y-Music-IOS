@@ -965,7 +965,7 @@ final class LiquidGlassView: MTKView {
     /// 同步 draw，不改 isPaused」，额外临时放行 navigationFrozen / 转场禁采门（压栈期间
     /// 它们一直按着），采完把 frozenFrameUsesBackdrop 标成 true，返回时按正常冻结帧路径
     /// 保留它，不再在 resume 那一拍换图。
-    private func refreshFrozenFrameWhileHidden() {
+    private func refreshFrozenFrameWhileHidden(retry: Int = 0) {
         guard isPaused, window != nil else { return }
         let allowWas = allowCaptureDuringTransition
         allowCaptureDuringTransition = true
@@ -979,6 +979,7 @@ final class LiquidGlassView: MTKView {
         freezeCaptureRetryRemaining = 0
         acceptNextCleanCapture = true
         forceFreshFirstBackdropCapture = false
+        let revisionBefore = textureRevision
         captureBackground()
         frozenFrameUsesBackdrop = true
         // 采景落地会自增 textureRevision → draw() 的去重呈现自然放行，不必（也不能多写一处）
@@ -988,6 +989,14 @@ final class LiquidGlassView: MTKView {
         draw(bounds)
         autoCapture = autoCaptureEnabled
         allowCaptureDuringTransition = allowWas
+        // 【第 277 轮】全局采景名额被别的玻璃先抢走时 captureRootView 直接返回（排队项会在
+        // 下一拍链到来前过期）→ 本实例整轮补刷被饿死（迷你播放器晚于 Tab 栏一步才更新）：
+        // 20ms 后快速重试，直到真采到一帧（textureRevision 变化）或有界次数用尽。
+        if textureRevision == revisionBefore, retry < 6 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                self?.refreshFrozenFrameWhileHidden(retry: retry + 1)
+            }
+        }
     }
 
     /// Whether to automatically capture superview on each frame.
