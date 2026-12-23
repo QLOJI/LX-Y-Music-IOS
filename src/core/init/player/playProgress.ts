@@ -126,27 +126,24 @@ export default () => {
   }
   /**
    * 把一路位置输入校准进显示时钟，返回应发布的显示值。
-   * maxForward：单次最多向前吞掉的秒数（慢校准 / 引擎重锚传 Infinity 允许整段追上）。
+   * 【第 272 轮】显示时钟 = 锚点 + 单调墙钟外推：±1s 内的差异（引擎读数滞后、桥接延迟）
+   * 一律不重锚（旧 0.12s 前跳 / -0.35s 冻结就是「时间不按秒走、跳格」的根因）；
+   * 只有真实偏差 >1s 才重锚。maxForward：单次最多向前吞掉的秒数。
    */
+  const DISPLAY_SNAP_SEC = 1.0
   const reconcileDisplay = (position: number, rate?: number, maxForward = 0.75): number => {
     if (!Number.isFinite(position) || position <= 0) return getDisplayTime()
     const r = rate && rate > 0 ? rate : settingState.setting['player.playbackRate']
     const projected = getDisplayTime()
-    const diff = position - projected
     if (displayHold) {
+      // 缓冲冻结期：等引擎真值追上冻结值再继续（不回头、与缓冲前对齐）
       if (position < projected - 0.05) return projected
       anchorDisplay(position, true)
       displayRate = r
       return getDisplayTime()
     }
-    if (diff < -0.35) {
-      // 输入明显落后于外推：不回头，冻结外推等真值追平
-      anchorDisplay(projected, true, true)
-      displayRate = r
-      return projected
-    }
-    if (diff > 0.12) {
-      // 输入领先：只允许有限前跳（异常快照不至于让进度条瞬移）
+    const diff = position - projected
+    if (diff > DISPLAY_SNAP_SEC) {
       anchorDisplay(Math.min(position, projected + maxForward), true)
       displayRate = r
       return getDisplayTime()
@@ -303,9 +300,9 @@ export default () => {
       const displaySec = reconcileDisplay(position, undefined, Infinity)
       publishDisplay(displaySec)
       audioClock.setAnchor(position * 1000, settingState.setting['player.playbackRate'], playerState.isPlay)
-      // 回传引擎位置：原生歌词/锁屏进度时钟锚到「当前显示值」（不锚回可能偏低的引擎快照，
-      // 否则锁屏进度条会被反向拉回 1~2s）；显示值本身已由引擎校准过，歌词仍同步。
-      void reanchorNowPlayingLyric(displaySec * 1000, 0, 0)
+      // 【第 272 轮】不在这里每秒重锚原生歌词/锁屏时钟：原生时钟与显示时钟同为线性墙钟外推，
+      // 每秒用桥接前的值重锚会把它往回拨一个桥延迟（锁屏进度每拍回跳）；离散事件
+      //（play/seek/缓冲恢复）由 syncFromEngine 重锚，元数据发布自带带戳快照重锚。
 
       // 行级自愈探针（慢校准层，≤1s 收敛）：上游行级重锚的最终保证是 HTMLMediaElement
       // 「seek 完成后必发 playing」的引擎级契约，我们的引擎没有——AVPlayer 对无状态
