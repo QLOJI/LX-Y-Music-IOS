@@ -627,6 +627,8 @@ final class LiquidGlassView: MTKView {
     private var contentRefreshPending = false
     /// 【第 270 轮】隐藏期刷新冻结帧的调度句柄（新变更到来时取消重排）
     private var contentRefreshWork: DispatchWorkItem?
+    /// 【第 278 轮】隐藏期 model 根视图补刷：一次性放行（跳过均匀/半成品/静默窗沿用）
+    private var acceptRootCaptureOnce = false
     /// 【第 273 轮】返回后冻结帧保持的限时解封句柄
     private var frozenHoldReleaseWork: DispatchWorkItem?
 
@@ -979,6 +981,11 @@ final class LiquidGlassView: MTKView {
         freezeCaptureRetryRemaining = 0
         acceptNextCleanCapture = true
         forceFreshFirstBackdropCapture = false
+        // 【第 278 轮】根视图渲染是 model 层树的确定性输出（不是窗口合成）：均匀/半成品/
+        // 等「未就绪」过滤会误伤——迷你播放器背后常是平滑渐变背景（判定均匀）→ 整帧沿用
+        // 旧帧，返回全程挂旧背景直到 live 采景才换（tab 栏区域有文字非均匀所以先更新）。
+        // 置一次性标记，commitCapturedTexture 里跳过沿用、直接收下这一帧。
+        acceptRootCaptureOnce = true
         let revisionBefore = textureRevision
         captureBackground()
         frozenFrameUsesBackdrop = true
@@ -2243,6 +2250,12 @@ final class LiquidGlassView: MTKView {
         // 标记只在真正消费到干净帧时清掉，否则留给后续帧继续尝试（沿用仍有墙钟上限）。
         if acceptNextCleanCapture, !isUniform, !lastCaptureHadPartialBlack {
             acceptNextCleanCapture = false
+            shouldHold = false
+        }
+        // 【第 278 轮】隐藏期根视图补刷：确定性渲染输出，跳过未就绪沿用（平滑渐变背景会被
+        // 判均匀）+ 沉降窗/静默窗；放行仍走下方唯一的提交出口
+        if acceptRootCaptureOnce {
+            acceptRootCaptureOnce = false
             shouldHold = false
         }
         // 陈旧度门（2026-10-11，第 56 轮第 2 条）：沿用到手的画面不能「太旧」——
