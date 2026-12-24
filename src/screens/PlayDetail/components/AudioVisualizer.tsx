@@ -3,6 +3,7 @@ import { useTheme } from '@/store/theme/hook'
 import { useIsPlay } from '@/store/player/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useAppActive, useNavTransitioning, usePlayDetailOnTop } from '@/store/common/hook'
+import { useVolumeFadeActive } from '@/utils/hooks/useVolumeFadeActive'
 
 interface NativeAudioVisualizerProps {
   color?: string
@@ -28,6 +29,8 @@ export default () => {
   const playDetailOnTop = usePlayDetailOnTop()
   const transitioning = useNavTransitioning()
   const appActive = useAppActive()
+  // 【第 278 轮】渐入/渐出期间（暂停按下后的 3s 淡出、起播预约淡入）继续绘制，频谱柱随音量淡出/淡入
+  const fadeActive = useVolumeFadeActive()
 
   if (!NativeAudioVisualizer || !enable) return null
 
@@ -36,7 +39,7 @@ export default () => {
       <NativeAudioVisualizer
         style={styles.canvas}
         color={theme['c-primary-light-200-alpha-800']}
-        active={isPlay && (playDetailOnTop || transitioning) && appActive}
+        active={(isPlay || fadeActive) && (playDetailOnTop || transitioning) && appActive}
       />
     </View>
   )
