@@ -102,8 +102,10 @@ export const useRecoverablePager = (
       pagerRef.current?.setPageWithoutAnimation?.(nativeIndexRef.current)
       pagerRef.current?.setPage?.(index)
     }
-    // 短探测：30ms（约两帧）后既没进入滚动、也没有页面滚动事件 = setPage 被原生
-    // animating 闩锁吞掉 —— 清闩锁后立刻动画重试。
+    // 【第 278 轮】探测 30ms → 120ms：动画第一拍 onPageScroll 经桥回来常晚于 30ms（评论页
+    // 列表重/JS 忙时更明显），30ms 就判「没动」重发 setPageWithoutAnimation(当前页)+setPage
+    // 会把刚起步的滑动打回重来 —— 用户看到的「顿一下再滑」。120ms 仍远快于 450/900ms 兜底，
+    // 真被 animating 闩锁吞掉时照样清闩锁后动画重试。
     probeTimerRef.current = setTimeout(() => {
       probeTimerRef.current = null
       if (pendingIndexRef.current !== index) return
@@ -114,7 +116,7 @@ export const useRecoverablePager = (
         if (staleMotion) scrollStateRef.current = 'idle'
         retryAnimated()
       }
-    }, 30)
+    }, 120)
     // 安静一拍：状态事件可能丢失（pageScrollState 卡在 settling），不能只看状态。
     // 【第 198 轮】只有「本次请求之后一帧都没动过」才允许非动画直达，而且窗口放宽到
     // 450ms：200ms 太早，慢一点起手的动画会被这里截断成「闪一下直接过去」。
@@ -155,11 +157,9 @@ export const useRecoverablePager = (
     pendingIndexRef.current = index
     pageRequestAtRef.current = Date.now()
     lastScrollAtRef.current = 0
-    // 【用户第 61 轮】先无动画落回当前原生页：清掉可能卡在 animating /
-    // userInteractionEnabled=NO 的原生闩锁。否则紧跟的动画 setPage 会被库直接丢弃，
-    // 页面停在旧页、等 900ms 兜底才动（用户报的「高亮已切、画面过一会儿才滑」）。
-    // 已在当前页时这次调用是空操作，不产生位移。
-    pagerRef.current?.setPageWithoutAnimation?.(nativeIndexRef.current)
+    // 【第 278 轮】正常路径只发一次动画 setPage：不再先 setPageWithoutAnimation(当前页)
+    // —— 那一发会先跑一次原生落页/回执（onPageSelected 把高亮翻回旧 tab、桥往返占队），
+    // 用户看到的就是「字体先变色、顿一下才滑」。闩锁清理交给 120ms 探测后的 retryAnimated。
     pagerRef.current?.setPage?.(index)
     armFallback(index)
   }, [armFallback, pagerRef])
