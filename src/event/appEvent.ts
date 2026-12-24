@@ -94,6 +94,14 @@ export class AppEvent extends Event {
     this.emit('pause')
   }
 
+  /**
+   * 【第 282 轮】渐出跑完、引擎真正暂停后结算暂停进度（渐出时长算数）：
+   * playProgress 把显示时钟 / store / 落盘推进到引擎停下的位置，playStatus 重发锁屏基线。
+   */
+  pauseSettled(time: number, musicId?: string, pauseStartedAt?: number) {
+    this.emit('pauseSettled', time, musicId, pauseStartedAt)
+  }
+
   stop() {
     this.emit('stop')
   }
