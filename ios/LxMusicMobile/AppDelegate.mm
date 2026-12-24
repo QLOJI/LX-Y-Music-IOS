@@ -4325,6 +4325,8 @@ private:
 @implementation StreamingFlacPlayerModule {
   std::unique_ptr<LXStreamingPlanarPCMBuffer> _pcmBuffer;
   LXNativeAudioVisualizerAnalyzer _visualizerAnalyzer;
+  // 【第 278 轮】输出增益镜像：可视化按它缩放 → 音量渐入渐出时频谱柱同步渐大/渐小
+  std::atomic<float> _visualizerOutputGain;
   std::atomic<int64_t> _renderedFrames;
   std::atomic<bool> _sourceRenderingEnabled;
   std::atomic<bool> _streamFinished;
@@ -4386,6 +4388,7 @@ RCT_EXPORT_MODULE();
     _resumeThresholdSeconds = 1.5;
     _startThresholdArmedAt = 0;
     _currentVolume = 1.0f;
+    _visualizerOutputGain.store(1.0f, std::memory_order_release);
     _currentRate = 1.0f;
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(handleAudioSessionInterruption:)
@@ -5647,8 +5650,11 @@ static NSString *LXAudioRouteOutputIdentity(AVAudioSessionRouteDescription *rout
         _visualizerAnalyzer.tryBeginFeed()) {
       float *left = channelPointers[0];
       float *right = activeChannels > 1 ? channelPointers[1] : left;
+      // 【第 278 轮】乘输出音量：JS 渐入/渐出（setVolume 桥 50Hz 写音量 → applyOutputVolumeLocked）
+      // 与原生自动续播渐入都会经过 _visualizerOutputGain → 频谱柱随音量同步渐大/渐小
+      const float visualizerGain = _visualizerOutputGain.load(std::memory_order_acquire);
       for (NSUInteger sample = 0; sample < (NSUInteger)framesRead; sample++) {
-        _visualizerAnalyzer.feed((left[sample] + right[sample]) * 0.5f);
+        _visualizerAnalyzer.feed((left[sample] + right[sample]) * 0.5f * visualizerGain);
       }
       _visualizerAnalyzer.endFeed();
     }
@@ -5768,6 +5774,7 @@ static const int64_t LXResumeFadeStepMs = 40;
     return;
   }
   if (self.soundEffectMixerNode != nil) self.soundEffectMixerNode.outputVolume = volume;
+  _visualizerOutputGain.store(volume, std::memory_order_release);
 }
 
 // 【第 59 轮第 3 条】取消在途斜坡：只置标记 + 翻代数（在途那一拍自己退出），**不写音量** ——
@@ -5796,6 +5803,7 @@ static const int64_t LXResumeFadeStepMs = 40;
   self.outputVolumeRampStep = 0;
   // 先压 0 再让调用方启动引擎：首拍就是静音（顺序反过来的话首拍会带着上一次的输出音量出去）
   self.soundEffectMixerNode.outputVolume = 0.0f;
+  _visualizerOutputGain.store(0.0f, std::memory_order_release);
   [self scheduleResumeFadeInStepLocked:self.outputVolumeRampGeneration];
 }
 
@@ -5815,6 +5823,7 @@ static const int64_t LXResumeFadeStepMs = 40;
   float progress = MIN(1.0f, (float)self.outputVolumeRampStep / steps);
   float eased = progress * progress * (3.0f - 2.0f * progress);
   self.soundEffectMixerNode.outputVolume = self.currentVolume * eased;
+  _visualizerOutputGain.store(self.currentVolume * eased, std::memory_order_release);
   if (progress >= 1.0f) {
     // 终点写满：斜坡结束时节点上一定是用户设定音量，绝不留在半途
     [self cancelOutputVolumeRampLocked];
