@@ -16,7 +16,7 @@ jobs:
   build-ios-ipa:
     name: iOS IPA
     # Xcode 26（Swift 6.2）：液态玻璃的 iOS 26 原生 UIGlassEffect 路径依赖新 SDK 编译
-    runs-on: macos-latest
+    runs-on: macos-26
     env:
       NO_FLIPPER: 1
       IOS_SCHEME: LxMusicMobile
@@ -174,12 +174,19 @@ jobs:
         run: |
           IPA_NAME="LX-Y-Music-v${PACKAGE_VERSION}-ios-unsigned.ipa"
           NOTES="Automated unsigned IPA build from ${{ github.ref_name }} @ ${{ github.sha }}. Built on ${{ github.run_id }} — do not use as a stable release."
-          # 确保 rolling "latest" release 存在；标题固定为 LX-Y-Music-IOS。
-          # 已存在时用 gh release edit 强制改标题（upload --clobber 不会改标题）。
-          gh release view latest >/dev/null 2>&1 \
-            || gh release create latest --title "LX-Y-Music-IOS" --prerelease --notes "$NOTES"
-          gh release edit latest --title "LX-Y-Music-IOS"
-          gh release upload latest "build/${IPA_NAME}" --clobber
+          # 用 gh CLI（原生二进制，不受 Node 24 运行时影响）更新 rolling "latest" release。
+          # 原先 softprops/action-gh-release 在 Node 24 强制环境下上传大文件会报
+          # "Request body length does not match content-length header"。
+          # 目标：Releases 页上标为 Latest（正式发布），而不是 Pre-release：
+          #   · 已有 latest release（之前被建成了 pre-release）：先 edit 清掉 prerelease 并明确设为 latest，再 clobber 上传；
+          #   · 还没有：直接 create（不带 --prerelease，--latest 明确置为 Latest）。
+          if gh release view latest >/dev/null 2>&1; then
+            gh release edit latest --title "LX-Y-Music-IOS" --notes "$NOTES" --prerelease=false --latest
+            gh release upload latest "build/${IPA_NAME}" --clobber
+          else
+            gh release create latest "build/${IPA_NAME}" \
+              --title "LX-Y-Music-IOS" --notes "$NOTES" --prerelease=false --latest
+          fi
 
       - name: Release unsigned IPA
         if: startsWith(github.ref, 'refs/tags/v')
