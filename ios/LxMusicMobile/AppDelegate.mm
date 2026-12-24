@@ -9704,6 +9704,88 @@ static void LXStartPagerHealTimer(void) {
 
 @end
 
+#pragma mark - 键盘首次弹出预热（【第 279 轮】）
+
+// iOS 第一次弹键盘会做一次性的 RemoteTextInput / 输入法守护进程初始化，会抢音频线程一下：
+// 自动聚焦的弹窗首次弹键盘时音乐「卡一下」，键盘热过之后所有同类弹窗都不卡。
+// 启动时趁 LaunchScreen 还在，用屏外 1pt UITextField 走一遍 become/resignFirstResponder，把这笔开销提前付掉。
+static BOOL LXKeyboardWarmUpDone = NO;
+static BOOL LXKeyboardWarmUpInFlight = NO;
+static NSInteger LXKeyboardWarmUpRetries = 0;
+
+static UIWindow *LXKeyboardWarmUpKeyWindow(void) {
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+    for (UIWindow *win in ((UIWindowScene *)scene).windows) {
+      if (win.isKeyWindow) return win;
+    }
+  }
+  for (UIWindow *win in UIApplication.sharedApplication.windows) {
+    if (win.isKeyWindow) return win;
+  }
+  return nil;
+}
+
+static BOOL LXViewTreeHasFirstResponder(UIView *view) {
+  if (view == nil) return NO;
+  if (view.isFirstResponder) return YES;
+  for (UIView *subview in view.subviews) {
+    if (LXViewTreeHasFirstResponder(subview)) return YES;
+  }
+  return NO;
+}
+
+static void LXWarmUpKeyboardOnMain(UIWindow *preferredWindow);
+
+static void LXRetryWarmUpKeyboardOnMain(UIWindow *preferredWindow) {
+  if (LXKeyboardWarmUpRetries++ >= 12) return;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    LXWarmUpKeyboardOnMain(preferredWindow);
+  });
+}
+
+static void LXWarmUpKeyboardOnMain(UIWindow *preferredWindow) {
+  if (LXKeyboardWarmUpDone || LXKeyboardWarmUpInFlight) return;
+  UIWindow *window = preferredWindow.isKeyWindow ? preferredWindow : LXKeyboardWarmUpKeyWindow();
+  if (window == nil || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+    LXRetryWarmUpKeyboardOnMain(preferredWindow);
+    return;
+  }
+  // 已有第一响应者（真实输入框 / Spotlight 键盘）说明键盘已被拉起过，不抢焦点
+  if (LXViewTreeHasFirstResponder(window)) { LXKeyboardWarmUpDone = YES; return; }
+  LXKeyboardWarmUpInFlight = YES;
+  // resignFirstResponder 同步等 com.apple.TextInput.kbd：冷启动它还没起，会在主线程等几百毫秒。
+  // 先在后台队列用 UITextChecker 把它拉起来，主线程的 become/resign 就是热路径。
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    @try {
+      UITextChecker *checker = [[UITextChecker alloc] init];
+      NSRange probe = [checker rangeOfMisspelledWordInString:@"lxmusic"
+                                                      range:NSMakeRange(0, 7)
+                                                 startingAt:0
+                                                       wrap:NO
+                                                   language:@"en_US"];
+      (void)probe;
+    } @catch (NSException *exception) {
+      (void)exception;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      LXKeyboardWarmUpInFlight = NO;
+      UIWindow *target = preferredWindow.isKeyWindow ? preferredWindow : LXKeyboardWarmUpKeyWindow();
+      if (target == nil) { LXRetryWarmUpKeyboardOnMain(preferredWindow); return; }
+      if (LXViewTreeHasFirstResponder(target)) { LXKeyboardWarmUpDone = YES; return; }
+      UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(-1000, -1000, 1, 1)];
+      [target addSubview:field];
+      // 不带动画：become/resign 在同一拍内走完，不提交键盘画面（LaunchScreen 上也不会闪出键盘）
+      [UIView performWithoutAnimation:^{
+        [field becomeFirstResponder];
+        [field resignFirstResponder];
+      }];
+      [field removeFromSuperview];
+      LXKeyboardWarmUpDone = YES;
+    });
+  });
+}
+
 
 @implementation SceneDelegate
 
@@ -9741,6 +9823,8 @@ static void LXStartPagerHealTimer(void) {
   if (!appDelegate) return;
 
   self.didBootstrap = YES;
+  // 趁 LaunchScreen 还在预热首次键盘（见 LXWarmUpKeyboardOnMain），避免首次弹键盘时音频卡一下
+  LXWarmUpKeyboardOnMain(self.window);
   if (!appDelegate.bridge) {
     NSLog(@"###NATIVE_DEBUG### creating RCTBridge");
     appDelegate.bridge = [[RCTBridge alloc] initWithDelegate:appDelegate launchOptions:appDelegate.launchOptions];
