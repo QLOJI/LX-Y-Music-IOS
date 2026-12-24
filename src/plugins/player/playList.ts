@@ -147,7 +147,9 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo, lyric?: string, isPlayi
   // elapsed 与原生锚点会跟着 seek 目标/外推值先跳到 0:05，随后再被真值拉回。
   // 未确认时直接用 UI 进度（与播放详情页同源，起播段是 0/恢复位置），并让
   // playbackRate 发 0，让原生时钟保持冻结；确认后再发真值与快照。
-  const playbackConfirmed = isPlaybackConfirmed()
+  // 【第 278 轮】渐出期间 isPlay 已翻 false 但发动机仍在播：此时不能拿引擎实时位置发布
+  // 锁屏元数据（比界面冻结值多出 fadeOut 时长 → 进度跳格），改用界面冻结的显示位置
+  const playbackConfirmed = isPlaybackConfirmed() && playerState.isPlay
   const stampedSnapshot = playbackConfirmed ? await getPositionStamped().catch(() => null) : null
   // 【第 119 轮·追加】引擎身份门控：切歌后新歌 URL 还没装载时，位置桥仍读上一首的引擎；
   // 把它的末尾位置当成本曲 elapsedTime 发布，会把原生歌词锚点直接推到整首末尾 ——

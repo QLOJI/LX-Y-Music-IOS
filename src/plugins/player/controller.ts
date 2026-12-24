@@ -305,7 +305,9 @@ export const initUnifiedPlayerController = () => {
             clearNativeStartWatchdog()
             if (event.driver == 'nativeFlac' && event.state != 'paused') global.lx.playerTrackId = ''
             global.app_event.playerPause()
-            if (event.driver == 'nativeFlac') void getPositionStamped().then(async(stamped) => pauseNowPlaying({ elapsedTime: stamped.position, ...elapsedSnapshotFields(stamped) }).catch(() => {}))
+            // 【第 278 轮】暂停发布用界面已冻结的显示值（按下即停），不再拿引擎实时位置：
+            // 渐出期间引擎多走了 fadeOut 时长，拿它会与界面/锁屏冻结值差 2~3s → 进度条跳格
+            if (event.driver == 'nativeFlac') void pauseNowPlaying({ elapsedTime: playerState.progress.nowPlayTime, playbackRate: 0 }).catch(() => {})
             global.app_event.pause()
             break
         }

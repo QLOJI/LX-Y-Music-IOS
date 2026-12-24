@@ -319,13 +319,30 @@ export const setPause = async() => {
   // 【第 62 轮第 3 条】按下即翻 UI（图标 / 锁屏 / 灵动岛），渐出与真暂停照旧异步跑完 ——
   // 旧链路里图标要等 300ms 渐出跑完、引擎发出 'paused' 才翻，正是用户这轮的投诉。
   // 只翻一次：isPlay 仍是播放态才翻，避免停止 / 错误路径重复发布。
+  const wasPlaying = playerState.isPlay
   const token = ++pauseVerifyToken
   if (playerState.isPlay) {
     setIsPlay(false)
     void pauseNowPlaying({ playbackRate: 0 }).catch(() => {})
   }
   if (Platform.OS != 'ios') return fadeOutThenPause(pausePlayingEngines)
+  // 【第 278 轮】按下即停：歌词逐字 / 进度时钟与锁屏基线与按钮翻面同拍冻结（不再等 3s 渐出跑完）。
+  // app_event.pause → lyric.pause + playProgress.handlePause + playStatus.syncNowPlayingState('pause')
+  //（后者用当前显示值发布锁屏基线，替掉「无 elapsed 的暂停发布用过期缓存 → 锁屏进度回退」那条路）。
+  if (wasPlaying) global.app_event.pause()
   await fadeOutThenPause(pausePlayingEngines)
+  // 【第 278 轮】渐出期间引擎仍在出声、播放头比冻结值多走了 fadeOut 时长：把引擎回拨到冻结位置，
+  // 暂停态引擎 / 界面 / 锁屏三处一致，恢复播放原地继续、不跳。
+  if (wasPlaying && token == pauseVerifyToken && !playerState.isPlay) {
+    const target = playerState.progress.nowPlayTime
+    if (target > 0 && playerState.musicInfo.id) {
+      void getPositionStamped().then(async(stamped) => {
+        if (token != pauseVerifyToken || playerState.isPlay) return
+        if (Math.abs(stamped.position - target) <= 0.4) return
+        await setCurrentTime(target).catch(() => {})
+      }).catch(() => {})
+    }
+  }
   setTimeout(() => {
     // 【第 62 轮第 3 条】复核不再看 playerState.isPlay：UI 是按下即翻的，那一刻起
     // isPlay 恒为 false，旧闸门会让第 47 轮这条兜底永远早退（「点了暂停声音还在放」没了防线）。
