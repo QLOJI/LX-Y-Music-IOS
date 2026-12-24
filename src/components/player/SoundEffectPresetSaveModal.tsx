@@ -52,6 +52,7 @@ export default forwardRef<SoundEffectPresetSaveModalType, {}>((props, ref) => {
   const [visible, setVisible] = useState(false)
   const [title, setTitle] = useState('')
   const saveHandlerRef = useRef<((name: string) => Promise<void> | void) | null>(null)
+  const savingRef = useRef(false)
   const t = useI18n() as (key: string, val?: Record<string, string | number | boolean>) => string
 
   useImperativeHandle(ref, () => ({
@@ -78,13 +79,24 @@ export default forwardRef<SoundEffectPresetSaveModalType, {}>((props, ref) => {
   }))
 
   const handleConfirm = async() => {
+    if (savingRef.current) return
     const name = (inputRef.current?.getText() ?? '').slice(0, 20)
     if (!name) {
       toast(t('input_error'))
       return
     }
-    await saveHandlerRef.current?.(name)
-    alertRef.current?.setVisible(false)
+    savingRef.current = true
+    try {
+      await saveHandlerRef.current?.(name)
+      inputRef.current?.setText('')
+    } catch (err) {
+      console.warn('save sound effect preset failed:', err)
+    } finally {
+      savingRef.current = false
+      // 【第 278 轮】无论保存成败都收掉弹窗（失败也不把用户困在弹窗里）；保存成功时
+      // onSave 已把新列表写回 SoundEffectControl 的 state，下方预设行当拍显示新预设
+      alertRef.current?.setVisible(false)
+    }
   }
 
   return visible ? (
