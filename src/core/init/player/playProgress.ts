@@ -104,6 +104,9 @@ export default () => {
   let lastPublishedSec = -1
   let lastPublishAtMs = 0
   const DISPLAY_TICK_MS = 250
+  // 【第 282 轮】切歌（handleSetPlayInfo）复用 handlePause 时不把冻结值写回 store：那一刻
+  // store 已由 setProgress(0, 0) 清零或按同曲重载保留，写旧歌冻结值会顶坏新歌进度。
+  let skipPauseFreezePublish = false
 
   const getDisplayTime = () => {
     if (displayHold || !displayPlaying) return displayAnchorSec
@@ -777,7 +780,12 @@ export default () => {
     if (isManualPause()) autoPausedForBuffering = false
     audioClock.setPlaying(false)
     // 显示时钟冻结在当前位置（不外推）
-    anchorDisplay(getDisplayTime(), false)
+    const frozenAt = getDisplayTime()
+    anchorDisplay(frozenAt, false)
+    // 【第 282 轮】冻结值立刻写回 store：后台 / 锁屏时 250ms 显示表停表，store 里可能还是
+    // 进后台前的旧值 —— 锁屏基线 / 落盘 / 进度条若读它，进度条会回退一大截甚至回到开头。
+    // 显示时钟按墙钟外推的 frozenAt 才是按下暂停那一刻的准确位置。切歌路径不写（见 handleSetPlayInfo）。
+    if (!skipPauseFreezePublish) publishDisplay(frozenAt)
     clearUpdateTimeout()
     clearSyncRetry()
     // 【第 86 轮第 1 条】暂停这一拍**立即落盘**：用户的「暂停后退出软件」正好落在 2s 节流
@@ -788,6 +796,22 @@ export default () => {
     // 事件订阅维护——buffering 也会走到这里（controller 对 buffering 发 app_event.pause，
     // ≈上游 waiting→pause），此处不能清 seek 窗口，否则 seek 中途的缓冲会让引擎旧
     // 位置解除拦截、进度条抽帧回归）
+  }
+  // 【第 282 轮】渐出跑完、引擎真正停下的位置回填（渐出时长算数）：按下暂停时界面/锁屏先冻结在
+  // 那一刻的位置，渐出期间引擎仍在出声并前进；渐出结束后由 utils.setPause 把引擎停下的真实位置
+  // 发来，这里把显示时钟 / audioClock / store / 落盘 四处同拍推进 —— 暂停记录的就是当前进度，
+  // 恢复播放从这里继续，不再回退到按下暂停那一刻。用户期间拖过进度条则以其 seek 为准。
+  const handlePauseSettled = (seconds: number, musicId?: string, pauseStartedAt?: number) => {
+    if (playerState.isPlay) return
+    if (musicId != null && playerState.musicInfo.id != musicId) return
+    if (pauseStartedAt != null && seekIntentAtMs > pauseStartedAt) return
+    if (!Number.isFinite(seconds) || seconds <= 0) return
+    const maxTime = playerState.progress.maxPlayTime
+    const settled = maxTime > 0 && seconds > maxTime ? maxTime : seconds
+    audioClock.setAnchor(settled * 1000, settingState.setting['player.playbackRate'], false)
+    anchorDisplay(settled, false)
+    publishDisplay(settled)
+    savePlayInfoNow(settled)
   }
 
   const handleStop = () => {
@@ -866,8 +890,10 @@ export default () => {
     // 【第 53 轮第 1 条】切歌 = 上一首的位置意图全部过期，先整批作废再做别的
     // （放在 isRestoringCurrentMusic 早退**之前**：早退只保护「恢复曲的保存进度不被 0 覆盖」，
     // 与位置意图无关；放在后面会让启动恢复那条路漏掉清理）。
+    skipPauseFreezePublish = true
     handlePause()
     resetTrackPositionIntents()
+    skipPauseFreezePublish = false
     updateScrobbleInfo()
     // Skip the startup restore transition so we don't overwrite saved progress with 0.
     if (isRestoringCurrentMusic()) return
@@ -1025,6 +1051,7 @@ export default () => {
   })
   global.app_event.on('play', handlePlay)
   global.app_event.on('pause', handlePause)
+  global.app_event.on('pauseSettled', handlePauseSettled)
   global.app_event.on('stop', handleStop)
   global.app_event.on('error', handleError)
   global.app_event.on('setProgress', setProgress)

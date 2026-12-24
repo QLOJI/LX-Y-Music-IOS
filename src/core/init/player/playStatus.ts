@@ -42,6 +42,10 @@ export default () => {
   }
   const handlePause = () => {
     void (async() => {
+      // 【第 282 轮】让同一拍里的其它 pause / pauseSettled 监听器先跑：playProgress 会先把
+      // 「冻结 / 结算后的进度」写回 store（后台/锁屏时 250ms 显示表停表，store 可能还是旧值）。
+      // 不先让位，这里取到的 elapsedTime 会让锁屏 / 灵动岛进度条回退一大截。
+      await Promise.resolve()
       await syncNowPlayingState('pause')
       // if (buttons.empty) buttons.empty = false
       if (!buttons.play) return
@@ -72,6 +76,8 @@ export default () => {
   }
   global.app_event.on('play', handlePlay)
   global.app_event.on('pause', handlePause)
+  // 【第 282 轮】渐出结束、引擎真停下的位置：用结算后的进度重发一次暂停基线（不倒退）
+  global.app_event.on('pauseSettled', handlePause)
   global.app_event.on('error', handlePause)
   global.app_event.on('stop', handleStop)
   global.app_event.on('musicToggled', handleSetPlayInfo)
