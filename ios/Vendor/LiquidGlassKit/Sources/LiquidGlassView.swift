@@ -930,6 +930,11 @@ final class LiquidGlassView: MTKView {
             // 根视图采一帧并放行一次 —— 不依赖 live CABackdrop 的均匀/沉降判据。
             forceRootCaptureOnce = true
             acceptRootCaptureOnce = true
+            // 【第 297 轮】返回转场 / 落点窗口内 live 采景被转场硬闸挡着，单靠下一拍 live 要等关窗
+            // 才采得到（返回全程仍是旧背景）；补一条转场安全的模型根视图补采（失败重试 + 追采）。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                self?.scheduleContentRootRecapture(0, 2)
+            }
             return
         }
         scheduleHiddenContentRefresh()
@@ -1006,6 +1011,42 @@ final class LiquidGlassView: MTKView {
         if textureRevision == revisionBefore, retry < 6 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
                 self?.refreshFrozenFrameWhileHidden(retry: retry + 1)
+            }
+        }
+    }
+
+    /// 【第 297 轮】内容变更（动态背景 / 主题切换）后的模型根视图补采（恢复 / 返回转场期间）：
+    /// 恢复拍 / 内容变更通知那一拍，根视图可能还没挂回窗口、采景名额被另一块玻璃先抢走、或新背景的
+    /// 异步模糊图 / 图片还没画上去 —— 单拍失败或抓到旧画面后，转场硬闸会把 live 采景挡到关窗（0.6s），
+    /// 整段返回展示的都是旧背景、落地才更新（用户复报「返回过程中迷你栏与 tab 栏不一致」）。
+    /// 这里在转场窗口内用模型根视图（确定性输出、与转场位移无关；不走 CABackdrop 屏幕合成）补采：
+    /// 失败按 20ms 重试（≤10 次），成功也按 20ms 再追采 followUps 拍（覆盖根视图晚一拍才换上背景）。
+    /// 不改暂停态，不新增 hasPresentedFrame / 沉降窗 / 全局闸门复位等既有契约计数。
+    private func scheduleContentRootRecapture(_ attempt: Int = 0, _ followUps: Int = 2) {
+        guard attempt < 10 else { return }
+        guard window != nil else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                self?.scheduleContentRootRecapture(attempt + 1, followUps)
+            }
+            return
+        }
+        let allowWas = allowCaptureDuringTransition
+        allowCaptureDuringTransition = true
+        forceRootCaptureOnce = true
+        acceptRootCaptureOnce = true
+        lastCaptureAt = 0
+        let revBefore = textureRevision
+        captureBackground()
+        let autoCaptureEnabled = autoCapture
+        autoCapture = false
+        draw(bounds)
+        autoCapture = autoCaptureEnabled
+        allowCaptureDuringTransition = allowWas
+        let captured = textureRevision != revBefore
+        if !captured || followUps > 0 {
+            let nextFollowUps = captured ? followUps - 1 : followUps
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                self?.scheduleContentRootRecapture(captured ? attempt : attempt + 1, nextFollowUps)
             }
         }
     }
@@ -1535,6 +1576,14 @@ final class LiquidGlassView: MTKView {
         } else {
             draw(bounds)
         }
+        // 【第 297 轮】恢复拍根视图可能还没挂回窗口 / 采景名额被另一块玻璃先抢走 / 新背景的异步
+        // 模糊图与图片晚一两拍才画上去：再补几拍模型根视图采景（确定性输出、不走 CABackdrop），
+        // 让返回过程中就换成新背景，不再等落地后 live 才更新（迷你播放器栏与 tab 栏不一致）。
+        if contentChangedWhilePaused {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                self?.scheduleContentRootRecapture(0, 3)
+            }
+        }
     }
 
     /// 返回转场开始的冻结帧刷新：用与 live **同源**的 CABackdrop 按静态画面采一帧并同步
@@ -1766,6 +1815,10 @@ final class LiquidGlassView: MTKView {
         } else {
             DispatchQueue.main.sync(execute: captureWork)
         }
+        // 【第 297 轮】窗口未就绪 / 渲染失败时 capturedTexture 为 nil：不能提交（会把上一张纹理
+        // 清成 nil ⇒ draw() 整帧跳过、CAMetalLayer 留着更旧那帧，要等落地后 live 才更新）；
+        // 保留旧纹理，交给恢复 / 内容变更的根视图补采重试。
+        guard capturedTexture != nil else { return }
         commitCapturedTexture(capturedTexture, previous: previousTexture, isUniform: capturedIsUniform)
 
         blurTexture()
