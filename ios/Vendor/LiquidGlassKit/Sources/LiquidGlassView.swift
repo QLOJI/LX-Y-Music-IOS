@@ -1055,23 +1055,26 @@ final class LiquidGlassView: MTKView {
         scheduleContentRefreshPumpTick(0)
     }
 
-    private func scheduleContentRefreshPumpTick(_ index: Int) {
+    private func scheduleContentRefreshPumpTick(_ index: Int, _ retry: Int = 0) {
         guard index < Self.contentRefreshPumpDelays.count, contentRefreshPending else {
             contentRefreshPumpWork = nil
             return
         }
         let work = DispatchWorkItem { [weak self] in
-            self?.contentRefreshPumpTick(index)
+            self?.contentRefreshPumpTick(index, retry)
         }
         contentRefreshPumpWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.contentRefreshPumpDelays[index], execute: work)
+        // 名额被抢的失败重试用 20ms（比档间 30ms+ 短，跨过全局闸门一格即可再申请）
+        let delay = retry > 0 ? 0.02 : Self.contentRefreshPumpDelays[index]
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private func contentRefreshPumpTick(_ index: Int) {
+    private func contentRefreshPumpTick(_ index: Int, _ retry: Int = 0) {
         contentRefreshPumpWork = nil
         guard contentRefreshPending else { return }
+        var captured = false
         if window != nil {
-            let captured = captureContentRootOnce()
+            captured = captureContentRootOnce()
             let settled = !isPaused
                 && !GlassInstanceRegistry.shared.isNavigationTransitionActive
                 && screenSettledAt > 0
@@ -1080,6 +1083,13 @@ final class LiquidGlassView: MTKView {
                 contentRefreshPending = false
                 return
             }
+        }
+        // 【第 301 轮】两块玻璃的泵节拍同步、同一拍里只有先申请的那块拿到全局采景名额（后到的会
+        // 被拒）—— 若这里直接等下一档延迟，被拒的那块会整轮饿死（一块更新、另一块全程旧背景）。
+        // 被拒就 20ms 后重试当前档（≤8 次），跨过闸门一格即可采到。
+        if window != nil, !captured, retry < 8 {
+            scheduleContentRefreshPumpTick(index, retry + 1)
+            return
         }
         scheduleContentRefreshPumpTick(index + 1)
     }
