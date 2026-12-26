@@ -930,14 +930,15 @@ final class LiquidGlassView: MTKView {
             // 根视图采一帧并放行一次 —— 不依赖 live CABackdrop 的均匀/沉降判据。
             forceRootCaptureOnce = true
             acceptRootCaptureOnce = true
-            // 【第 297 轮】返回转场 / 落点窗口内 live 采景被转场硬闸挡着，单靠下一拍 live 要等关窗
-            // 才采得到（返回全程仍是旧背景）；补一条转场安全的模型根视图补采（失败重试 + 追采）。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
-                self?.scheduleContentRootRecapture(0, 2)
-            }
+            // 【第 297/300 轮】返回转场 / 落点窗口内 live 采景被转场硬闸挡着，单靠下一拍 live 要等关窗
+            // 才采得到（返回全程仍是旧背景）；由跟进采景泵在转场窗口内按模型根视图持续补采。
+            startContentRefreshPump()
             return
         }
         scheduleHiddenContentRefresh()
+        // 【第 300 轮】隐藏期同样开一条跟进采景泵：被压栈页盖住时窗口可能是 nil（泵空转不采），
+        // 返回一开始（窗口挂回 / 转场窗口开）就按节奏用模型根视图把冻结帧换成新背景。
+        startContentRefreshPump()
     }
 
     /// 【第 270 轮】隐藏期刷新冻结帧的节拍：背景不透明度/模糊度改完 React 重绘、模糊缓存
@@ -970,6 +971,9 @@ final class LiquidGlassView: MTKView {
     fileprivate func restartHiddenContentRefreshIfNeeded() {
         guard contentRefreshPending, isPaused else { return }
         scheduleHiddenContentRefresh()
+        // 【第 300 轮】返回开始（viewWillAppear / didMoveToWindow / JS pop 前刷新钩子）：同时重启跟进采景泵，
+        // 让两块玻璃在返回转场露出的第一拍起就按模型根视图换上当前背景。
+        startContentRefreshPump()
     }
 
     /// 压栈页还盖着时静默重采冻结帧：和 refreshFrozenFrame 同一套「复位节流 + 采一帧 +
@@ -1015,21 +1019,12 @@ final class LiquidGlassView: MTKView {
         }
     }
 
-    /// 【第 297 轮】内容变更（动态背景 / 主题切换）后的模型根视图补采（恢复 / 返回转场期间）：
-    /// 恢复拍 / 内容变更通知那一拍，根视图可能还没挂回窗口、采景名额被另一块玻璃先抢走、或新背景的
-    /// 异步模糊图 / 图片还没画上去 —— 单拍失败或抓到旧画面后，转场硬闸会把 live 采景挡到关窗（0.6s），
-    /// 整段返回展示的都是旧背景、落地才更新（用户复报「返回过程中迷你栏与 tab 栏不一致」）。
-    /// 这里在转场窗口内用模型根视图（确定性输出、与转场位移无关；不走 CABackdrop 屏幕合成）补采：
-    /// 失败按 20ms 重试（≤10 次），成功也按 20ms 再追采 followUps 拍（覆盖根视图晚一拍才换上背景）。
+    /// 【第 297/300 轮】内容变更（动态背景 / 主题切换）后的一次模型根视图采景：临时放行转场 /
+    /// 禁采门，用确定性根视图渲染（与转场位移无关、不走 CABackdrop 屏幕合成）采一帧并同步 draw。
     /// 不改暂停态，不新增 hasPresentedFrame / 沉降窗 / 全局闸门复位等既有契约计数。
-    private func scheduleContentRootRecapture(_ attempt: Int = 0, _ followUps: Int = 2) {
-        guard attempt < 10 else { return }
-        guard window != nil else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
-                self?.scheduleContentRootRecapture(attempt + 1, followUps)
-            }
-            return
-        }
+    @discardableResult
+    private func captureContentRootOnce() -> Bool {
+        guard window != nil else { return false }
         let allowWas = allowCaptureDuringTransition
         allowCaptureDuringTransition = true
         forceRootCaptureOnce = true
@@ -1042,13 +1037,51 @@ final class LiquidGlassView: MTKView {
         draw(bounds)
         autoCapture = autoCaptureEnabled
         allowCaptureDuringTransition = allowWas
-        let captured = textureRevision != revBefore
-        if !captured || followUps > 0 {
-            let nextFollowUps = captured ? followUps - 1 : followUps
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
-                self?.scheduleContentRootRecapture(captured ? attempt : attempt + 1, nextFollowUps)
+        return textureRevision != revBefore
+    }
+
+    /// 【第 300 轮】内容变更后的「跟进采景泵」：动态背景 / 主题切换后，玻璃在压栈期间 paused（可能还
+    /// 被移出窗口），隐藏期补刷链的固定延迟（0.04/0.1/0.2/0.35s）撞上窗口/名额/时机任一环节没采到，
+    /// 返回转场里就没有第二次机会（转场硬闸把 live 挡到关窗，用户看到迷你播放器栏整段旧背景、落地才
+    /// 更新）。这里开一条独立的稀疏节拍（30/80/160/280/450/650ms），窗口在就按模型根视图采一拍并
+    /// draw，不依赖隐藏补刷链的窗口 / isPaused 前置；落地且已可见、采到帧后即清掉 pending 并停。
+    private var contentRefreshPumpWork: DispatchWorkItem?
+    private static let contentRefreshPumpDelays: [TimeInterval] = [0.03, 0.08, 0.16, 0.28, 0.45, 0.65]
+
+    private func startContentRefreshPump() {
+        guard contentRefreshPending else { return }
+        contentRefreshPumpWork?.cancel()
+        contentRefreshPumpWork = nil
+        scheduleContentRefreshPumpTick(0)
+    }
+
+    private func scheduleContentRefreshPumpTick(_ index: Int) {
+        guard index < Self.contentRefreshPumpDelays.count, contentRefreshPending else {
+            contentRefreshPumpWork = nil
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            self?.contentRefreshPumpTick(index)
+        }
+        contentRefreshPumpWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.contentRefreshPumpDelays[index], execute: work)
+    }
+
+    private func contentRefreshPumpTick(_ index: Int) {
+        contentRefreshPumpWork = nil
+        guard contentRefreshPending else { return }
+        if window != nil {
+            let captured = captureContentRootOnce()
+            let settled = !isPaused
+                && !GlassInstanceRegistry.shared.isNavigationTransitionActive
+                && screenSettledAt > 0
+                && CACurrentMediaTime() - screenSettledAt > 0.05
+            if settled && captured {
+                contentRefreshPending = false
+                return
             }
         }
+        scheduleContentRefreshPumpTick(index + 1)
     }
 
     /// Whether to automatically capture superview on each frame.
@@ -1576,13 +1609,10 @@ final class LiquidGlassView: MTKView {
         } else {
             draw(bounds)
         }
-        // 【第 297 轮】恢复拍根视图可能还没挂回窗口 / 采景名额被另一块玻璃先抢走 / 新背景的异步
-        // 模糊图与图片晚一两拍才画上去：再补几拍模型根视图采景（确定性输出、不走 CABackdrop），
-        // 让返回过程中就换成新背景，不再等落地后 live 才更新（迷你播放器栏与 tab 栏不一致）。
+        // 【第 297/300 轮】恢复拍根视图可能还没挂回窗口 / 采景名额被另一块玻璃先抢走 / 新背景的异步
+        // 模糊图与图片晚一两拍才画上去：开跟进采景泵继续按模型根视图补采，直到落地可见并确认新帧。
         if contentChangedWhilePaused {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
-                self?.scheduleContentRootRecapture(0, 3)
-            }
+            startContentRefreshPump()
         }
     }
 
