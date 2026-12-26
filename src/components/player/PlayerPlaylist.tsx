@@ -241,6 +241,8 @@ export default forwardRef<PlayerPlaylistType, {}>((props, ref) => {
         isShowInterval={isShowInterval}
         listId={listIdForIcon ?? undefined}
         showCover={showCover}
+        // 【第 289 轮】音质小标左侧补平台简称（KG 24bit 庄心妍 · 好可惜）
+        showSourceAbbr
         hideMenu={false}
       />
     )

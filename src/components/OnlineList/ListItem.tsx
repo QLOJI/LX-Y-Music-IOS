@@ -24,6 +24,7 @@ import { getTxLikeKeys } from '@/utils/txLikeKey'
 import { handleLikeMusic, handleTxLikeMusic, handleKgLikeMusic } from './listAction'
 import useCoverUrl from '@/utils/hooks/useCoverUrl'
 import { getQualityBadge } from '@/utils/musicQualityBadge'
+import { getSourceAbbr } from '@/utils/sourceAbbr'
 
 // 列表项封面：优先用自带 meta.picUrl；为空时按需动态获取（在线接口/本地内嵌/
 // 网盘封面/qs 跨平台匹配），解决 cookie 歌单、WebDAV 同步、备份导入的歌单
@@ -46,6 +47,8 @@ type ListItemProps = {
   item: LX.Music.MusicInfoOnline
   index: number
   showSource?: boolean
+  /** 【第 289 轮】在音质小标左侧显示平台简称（KG/WY/QQ…），播放详情页播放列表面板用 */
+  showSourceAbbr?: boolean
   onPress: (item: LX.Music.MusicInfoOnline, index: number) => void
   onLongPress: (item: LX.Music.MusicInfoOnline, index: number) => void
   onShowMenu: (
@@ -72,6 +75,7 @@ const ListItem = memo(
     item,
     index,
     showSource,
+    showSourceAbbr,
     onPress,
     onLongPress,
     onShowMenu,
@@ -203,6 +207,7 @@ const ListItem = memo(
               {/* 【第 22 轮】source 加存在性判断：与 Mylist/MusicList/ListItem 同一条防线 ——
                   缺 source 的数据（下载任务转播放项等）绝不能靠一个徽标把整页渲染打崩 */}
               {showSource && item.source ? <Badge type="tertiary">{item.source.toUpperCase()}</Badge> : null}
+              {showSourceAbbr && item.source ? <Badge type="tertiary">{getSourceAbbr(item.source)}</Badge> : null}
               {tagInfo.type ? <Badge type={tagInfo.type}>{tagInfo.text}</Badge> : null}
               {meta.fee === 1 ? <Badge type="vip">VIP</Badge> : null}
               {item.source === 'wy' && meta.originCoverType === 2 ? <Badge type="normal">cover</Badge> : null}
@@ -270,6 +275,7 @@ const ListItem = memo(
       prevProps.item === nextProps.item &&
       prevProps.index === nextProps.index &&
       prevProps.showSource === nextProps.showSource &&
+      prevProps.showSourceAbbr === nextProps.showSourceAbbr &&
       prevProps.isShowAlbumName === nextProps.isShowAlbumName &&
       prevProps.isShowInterval === nextProps.isShowInterval &&
       prevProps.listId === nextProps.listId &&

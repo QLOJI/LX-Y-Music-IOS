@@ -117,10 +117,13 @@ export default forwardRef<SoundEffectPresetSaveModalType, {}>((props, ref) => {
 
 const styles = createStyle({
   content: {
-    gap: 8,
+    // 【第 289 轮】不用 gap：确认框内容在 ScrollView 里，gap 不计入内容高度 → 底部输入框
+    // 被裁掉一截（下面圆角没了、文字看起来也不居中）。间距改由 label 的 marginBottom 承担，
+    // 再留底部余量兜住行高误差。
+    paddingBottom: 8,
   },
   label: {
-    marginBottom: 2,
+    marginBottom: 10,
   },
   input: {
     flexGrow: 1,
