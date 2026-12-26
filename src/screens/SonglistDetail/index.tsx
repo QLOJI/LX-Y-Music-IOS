@@ -53,6 +53,12 @@ const HEART_ICON_SIZE = 29
 // 【第 294 轮】歌单 id 归一（去掉各平台前缀）用于跨来源比对收藏态 / 是否本人歌单。
 const normalizePlaylistId = (id: string | number | undefined | null) =>
   String(id ?? '').replace(/^tx__/, '').replace(/^kg__/, '').replace(/^id_/, '').replace(/^collection_/, '')
+// 【第 296 轮】酷狗 global_collection_id（collection_{type}_{uid}_{listid}_{suffix}）拆出收藏所需创建者与 listid。
+const parseKgGlobalCollectionId = (gcid: string): { userId: number, listid: number } | null => {
+  const match = /^collection_\d+_(\d+)_(\d+)(?:_\d+)?$/.exec(String(gcid ?? '').trim())
+  if (!match) return null
+  return { userId: Number(match[1]) || 0, listid: Number(match[2]) || 0 }
+}
 
 const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuzzySearch, onToggleSearch, onSearchTextChanged, onToggleSearchMode }: { detailInfo: DetailInfo, info: ListInfoItem, onBack?: () => void, showSearchBar: boolean, searchText: string, isFuzzySearch: boolean, onToggleSearch: () => void, onSearchTextChanged: (text: string) => void, onToggleSearchMode: () => void }) => {
   const theme = useTheme()
@@ -171,14 +177,16 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
       if (!kgCookie) return
       try {
         if (newSubState) {
-          const ownerId = Number(String(detailInfo.userId ?? '').replace(/\D/g, '')) || 0
-          const gcid = String(detailInfo.globalCollectionId ?? '').replace(/^collection_/, '')
-          const listCreateListid = Number(normalizePlaylistId(detailInfo.listid ?? info.id)) || 0
+          const gcid = String(detailInfo.globalCollectionId ?? '').trim()
+          const gcidInfo = parseKgGlobalCollectionId(gcid)
+          const ownerId = gcidInfo?.userId || Number(String(detailInfo.userId ?? '').replace(/\D/g, '')) || 0
+          const listCreateListid = gcidInfo?.listid || Number(normalizePlaylistId(detailInfo.listid ?? info.id)) || 0
           if (!ownerId || !gcid) throw new Error('该歌单缺少收藏所需信息')
           const res = await kgSubscribePlaylist(kgCookie, {
             name: detailInfo.name || info.name,
             list_create_userid: ownerId,
             list_create_listid: listCreateListid,
+            // 【第 296 轮】list_create_gid 要传完整 collection_... 串，不能去掉 collection_ 前缀
             list_create_gid: gcid,
             type: 1,
           })
