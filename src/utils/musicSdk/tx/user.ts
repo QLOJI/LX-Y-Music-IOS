@@ -615,8 +615,8 @@ export default {
    */
   extractEuin(cookie: string): string | null {
     if (!cookie) return null
-    const euinMatch = cookie.match(/euin=([^;]+)/)
-    return euinMatch ? euinMatch[1] : null
+    const euinMatch = cookie.match(/(?:^|;\s*)(?:euin|encrypt_uin)=([^;]+)/)
+    return euinMatch ? euinMatch[1].trim() : null
   },
 
   /** 写接口 comm.authst 需要的登录票据（qm_keyst / qqmusic_key） */
@@ -857,20 +857,23 @@ export default {
       txLog.info('获取收藏歌单成功', { count: playlists.length, total })
 
       return {
-        list: playlists.map((p: any) => ({
-          id: String(p.tid),
-          tid: p.tid,
-          dirid: p.dirId,
-          name: p.name,
-          cover: p.logo || p.albumPicUrl || '',
-          songCount: p.songnum || 0,
-          desc: '',
-          isFavorites: false,
-          isCollected: true,
-          nickname: p.nickname || '',
-          createTime: p.createtime,
-          updateTime: p.updateTime,
-        })),
+        list: playlists.map((p: any) => {
+          const tid = p.tid ?? p.dissid ?? p.id ?? p.dirid ?? 0
+          return {
+            id: String(tid),
+            tid: Number(tid) || 0,
+            dirid: p.dirid ?? p.dirId ?? 0,
+            name: p.name ?? p.title ?? p.dissname ?? p.dirName ?? '',
+            cover: p.logo || p.picurl || p.picUrl || p.cover || p.albumPicUrl || '',
+            songCount: p.songnum ?? p.songNum ?? p.song_cnt ?? 0,
+            desc: p.desc ?? p.description ?? '',
+            isFavorites: false,
+            isCollected: true,
+            nickname: p.nickname || '',
+            createTime: p.createtime ?? p.create_time,
+            updateTime: p.updateTime ?? p.update_time,
+          }
+        }),
         total,
         page,
         pageSize,
@@ -1423,8 +1426,10 @@ export default {
     const uinMatch = cookie.match(/(?:^|;\s*)uin=(\d+)/) ||
       cookie.match(/(?:^|;\s*)(?:wxUin|wxuin)=(\d+)/)
     const uin = uinMatch ? uinMatch[1] : (this.extractUin(cookie) ?? '').replace(/\D/g, '')
+    const euin = this.extractEuin(cookie)
     const musicKey = this.extractMusicKey(cookie)
     if (!uin) throw new Error('Cookie中未找到可用的 uin，请重新登录QQ音乐')
+    if (!euin) throw new Error('Cookie中缺少 euin（加密 uin），请重新登录QQ音乐')
     if (!musicKey) throw new Error('Cookie中缺少 qm_keyst/qqmusic_key，请重新登录QQ音乐')
 
     const gTk = qqHash33(musicKey)
@@ -1449,7 +1454,8 @@ export default {
         module: 'music.musicasset.PlaylistFavWrite',
         method: fav ? 'FavPlaylist' : 'CancelFavPlaylist',
         param: {
-          uin,
+          // 【第 296 轮】写接口 param.uin 必须是加密 uin（euin），传纯数字会回 code 1000
+          uin: euin,
           v_playlistId: [parseInt(tid, 10)],
         },
       },

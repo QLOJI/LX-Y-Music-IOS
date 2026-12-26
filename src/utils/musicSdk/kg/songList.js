@@ -19,6 +19,12 @@ const handleSignature = (id, page, limit) =>
     )
   })
 
+// 【第 296 轮】collection_{type}_{uid}_{listid}_{suffix} 拆出创建者 uid 与歌单 listid
+const parseGlobalCollectionId = (gcid) => {
+  const match = /^collection_\d+_(\d+)_(\d+)(?:_\d+)?$/.exec(String(gcid || '').trim())
+  return match ? { userId: match[1], listid: match[2] } : null
+}
+
 export default {
   _requestObj_tags: null,
   _requestObj_listInfo: null,
@@ -73,12 +79,30 @@ export default {
     if (index < 0) return null
     return decodeName(afterStr.substring(0, index))
   },
+  async getSpecialInfoBySpecialId(id) {
+    try {
+      const info = await this.createHttp(
+        `http://mobilecdnbj.kugou.com/api/v5/special/info?specialid=${encodeURIComponent(id)}`,
+        {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Linux; Android 10; HUAWEI HMA-AL00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/83.0.4103.106 Mobile Safari/537.36',
+          },
+        },
+      )
+      return info || null
+    } catch {
+      return null
+    }
+  },
   async getListDetailBySpecialId(id, page, tryNum = 0) {
     if (tryNum > 2) throw new Error('try max num')
 
     const limit = this.listDetailLimit
     try {
-      const { list, total } = await this.getUserListDetailById(id, page, limit)
+      const [{ list, total }, meta] = await Promise.all([
+        this.getUserListDetailById(id, page, limit),
+        this.getSpecialInfoBySpecialId(id),
+      ])
       return {
         list,
         page,
@@ -86,9 +110,13 @@ export default {
         total,
         source: 'kg',
         info: {
-          name: '',
-          img: '',
-          desc: '',
+          name: meta?.specialname || '',
+          img: meta?.imgurl ? meta.imgurl.replace('{size}', 240) : '',
+          desc: meta?.intro || '',
+          // 【第 296 轮】收藏歌单所需归属信息：special/info 的 suid / global_specialid
+          userId: meta?.suid != null ? String(meta.suid) : (meta?.userid != null ? String(meta.userid) : undefined),
+          listid: meta?.specialid != null ? String(meta.specialid) : String(id),
+          globalCollectionId: meta?.global_specialid ? String(meta.global_specialid) : undefined,
         },
       }
     } catch (err) {
@@ -104,6 +132,7 @@ export default {
         pic = listInfo[2]
       }
       let desc = this.parseHtmlDesc(body)
+      const meta = await this.getSpecialInfoBySpecialId(id)
 
       return {
         list,
@@ -112,10 +141,12 @@ export default {
         total: list.length,
         source: 'kg',
         info: {
-          name,
-          img: pic,
-          desc,
-          listid: String(id),
+          name: meta?.specialname || name,
+          img: (meta?.imgurl ? meta.imgurl.replace('{size}', 240) : '') || pic,
+          desc: desc || meta?.intro || '',
+          userId: meta?.suid != null ? String(meta.suid) : (meta?.userid != null ? String(meta.userid) : undefined),
+          listid: meta?.specialid != null ? String(meta.specialid) : String(id),
+          globalCollectionId: meta?.global_specialid ? String(meta.global_specialid) : undefined,
         },
       }
     }
@@ -558,6 +589,7 @@ export default {
     }
 
     let list = await this.getMusicInfos(songInfo)
+    const parsedGcid = parseGlobalCollectionId(id)
     return {
       list,
       page: 1,
@@ -571,8 +603,8 @@ export default {
         author: info.nickname,
         play_count: formatPlayCount(info.playcount),
         // 【第 294 轮】收藏歌单（cloudlist add_list）需要的归属信息
-        userId: info.userid != null ? String(info.userid) : (info.user_id != null ? String(info.user_id) : undefined),
-        listid: info.specialid != null ? String(info.specialid) : (info.listid != null ? String(info.listid) : undefined),
+        userId: info.userid != null ? String(info.userid) : (info.user_id != null ? String(info.user_id) : (info.suid != null ? String(info.suid) : parsedGcid?.userId)),
+        listid: info.specialid != null ? String(info.specialid) : (info.listid != null ? String(info.listid) : parsedGcid?.listid),
         globalCollectionId: String(id),
       },
     }

@@ -650,8 +650,11 @@ export async function getUserPlaylists(
         }
         const isFavorites = item.is_def === 2
         const isCollected = item.list_create_userid !== myUserId || item.type === 1
+        // 【第 296 轮】收藏的他人歌单优先用 list_create_gid（原公开歌单 gid）：自身 global_collection_id 是收藏副本，
+        // 公开接口按它取不到曲目，也没法和详情页的原 gid 对上爱心状态
+        const collectedGid = isCollected ? (item.list_create_gid || '') : ''
         return {
-          id: item.global_collection_id || String(item.listid),
+          id: collectedGid || item.global_collection_id || String(item.listid),
           listid: item.listid,
           name: item.name || '',
           cover,
