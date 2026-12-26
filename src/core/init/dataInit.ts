@@ -21,6 +21,7 @@ import {
   setWyUid,
   setTxLikedSongs,
   setTxSubscribedPlaylists,
+  setTxCollectedPlaylists,
   setKgSubscribedPlaylists,
   setKgLikedSongs,
 } from '@/store/user/action.ts'
@@ -187,6 +188,24 @@ export default async(appSetting: LX.AppSetting) => {
       bootLog('Tx playlists inited.')
     }).catch(err => {
       bootLog(`Tx playlists init failed: ${err.message}`)
+    })
+    // 【第 294 轮】QQ 收藏歌单（收藏的他人歌单）：供歌单详情爱心状态判定 / 我的列表 QQ 歌单页。
+    txUserApi.getFavPlaylists(1, 100).then((result: any) => {
+      const list = (result?.list || []).map((p: any) => ({
+        id: String(p.id),
+        tid: p.tid,
+        dirid: p.dirid ?? 0,
+        name: p.name,
+        cover: p.cover || '',
+        songCount: p.songCount || 0,
+        desc: p.desc || '',
+        isFavorites: false,
+        isCollected: true,
+      }))
+      setTxCollectedPlaylists(list)
+      bootLog(`Tx collected playlists inited. (${list.length})`)
+    }).catch(err => {
+      bootLog(`Tx collected playlists init failed: ${err?.message || err}`)
     })
   }
 
