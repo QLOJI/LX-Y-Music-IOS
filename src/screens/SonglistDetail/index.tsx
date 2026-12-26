@@ -21,9 +21,12 @@ import { pop } from '@/navigation'
 import { Icon } from '@/components/common/Icon'
 import { SvgIcon } from '@/components/common/SvgIcon'
 import Input from '@/components/common/Input'
-import { useIsWyPlaylistSubscribed, useWySubscribedPlaylists, useWyUid } from '@/store/user/hook'
+import { useIsWyPlaylistSubscribed, useWySubscribedPlaylists, useWyUid, useKgSubscribedPlaylists, useTxSubscribedPlaylists, useTxCollectedPlaylists } from '@/store/user/hook'
 import wyApi from '@/utils/musicSdk/wy/user'
-import { addWySubscribedPlaylist, removeWySubscribedPlaylist } from '@/store/user/action'
+import txUserApi from '@/utils/musicSdk/tx/user'
+import { getUserPlaylists as getKgUserPlaylists, subscribePlaylist as kgSubscribePlaylist, unsubscribePlaylist as kgUnsubscribePlaylist } from '@/utils/musicSdk/kg/utils/api'
+import userState from '@/store/user/state'
+import { addWySubscribedPlaylist, removeWySubscribedPlaylist, addTxCollectedPlaylist, removeTxCollectedPlaylist, setKgSubscribedPlaylists } from '@/store/user/action'
 
 import { type DetailInfo } from '@/screens/SonglistDetail/Header.tsx'
 import LandscapeDetailLayout from '@/components/LandscapeDetailLayout'
@@ -47,6 +50,10 @@ const SONG_LIST_DESC_MAX_HEIGHT = Math.round(designTypography.caption * designTy
 // 20 × 30/21 ≈ 28.6 → 取 29。
 const HEART_ICON_SIZE = 29
 
+// 【第 294 轮】歌单 id 归一（去掉各平台前缀）用于跨来源比对收藏态 / 是否本人歌单。
+const normalizePlaylistId = (id: string | number | undefined | null) =>
+  String(id ?? '').replace(/^tx__/, '').replace(/^kg__/, '').replace(/^id_/, '').replace(/^collection_/, '')
+
 const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuzzySearch, onToggleSearch, onSearchTextChanged, onToggleSearchMode }: { detailInfo: DetailInfo, info: ListInfoItem, onBack?: () => void, showSearchBar: boolean, searchText: string, isFuzzySearch: boolean, onToggleSearch: () => void, onSearchTextChanged: (text: string) => void, onToggleSearchMode: () => void }) => {
   const theme = useTheme()
   const t = useI18n()
@@ -55,7 +62,13 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
   const statusBarHeight = useStatusbarHeight()
   const playCountText = formatPlayCountText(detailInfo.playCount)
   const loggedInUserId = useWyUid()
-  const isSubscribed = useIsWyPlaylistSubscribed(info.id)
+  const isWySubscribed = useIsWyPlaylistSubscribed(info.id)
+  // 【第 294 轮】酷狗 / QQ 歌单也支持收藏（爱心）：登录态 + 已加载的收藏/自建歌单集合。
+  const kgCookie = useSettingValue('common.kg_cookie')
+  const txCookie = useSettingValue('common.tx_cookie')
+  const kgPlaylists = useKgSubscribedPlaylists()
+  const txCreatedPlaylists = useTxSubscribedPlaylists()
+  const txCollectedPlaylists = useTxCollectedPlaylists()
 
   const isWyCreator = useMemo(() => {
     return info.source === 'wy' &&
@@ -63,29 +76,144 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
       String(detailInfo.userId) === String(loggedInUserId)
   }, [info.source, detailInfo.userId, loggedInUserId])
 
-  const showSubscribeButton = useMemo(() => {
-    return info.source === 'wy' && !isWyCreator
-  }, [info.source, isWyCreator])
+  const kgIdCandidates = useMemo(() => {
+    const raw = [info.id, detailInfo.listid, detailInfo.globalCollectionId].filter(v => v != null && v !== '')
+    return Array.from(new Set(raw.map(v => normalizePlaylistId(v as any))))
+  }, [info.id, detailInfo.listid, detailInfo.globalCollectionId])
 
-  const toggleSubscribe = useCallback(() => {
-    const newSubState = !isSubscribed
-    wyApi.subPlaylist(String(info.id), newSubState).then(() => {
-      toast(newSubState ? '收藏成功' : '取消收藏成功')
-      if (newSubState) {
-        addWySubscribedPlaylist({
-          id: info.id,
-          userId: detailInfo.userId as number,
-          name: detailInfo.name,
-          coverImgUrl: detailInfo.imgUrl || '',
-          trackCount: (info.total || 0) as number,
-        })
-      } else {
-        removeWySubscribedPlaylist(info.id)
-      }
-    }).catch((err: any) => {
-      toast(`操作失败: ${err.message}，可能是Cookie已失效，请重新登录`)
+  const isKgSubscribed = useMemo(() => {
+    if (info.source !== 'kg') return false
+    return kgPlaylists.some(p => {
+      if (!p.isCollected) return false
+      if (kgIdCandidates.includes(normalizePlaylistId(p.id))) return true
+      return p.listid != null && kgIdCandidates.includes(normalizePlaylistId(p.listid))
     })
-  }, [isSubscribed, info, detailInfo])
+  }, [info.source, kgPlaylists, kgIdCandidates])
+
+  const isTxSubscribed = useMemo(() => {
+    if (info.source !== 'tx') return false
+    const target = normalizePlaylistId(info.id)
+    return txCollectedPlaylists.some(p =>
+      normalizePlaylistId(p.id) === target || normalizePlaylistId(p.tid) === target)
+  }, [info.source, info.id, txCollectedPlaylists])
+
+  const isCreator = useMemo(() => {
+    if (info.source === 'wy') return !!isWyCreator
+    if (info.source === 'tx') {
+      const target = normalizePlaylistId(info.id)
+      return txCreatedPlaylists.some(p => !p.isCollected && normalizePlaylistId(p.id) === target)
+    }
+    if (info.source === 'kg') {
+      return kgPlaylists.some(p => !p.isCollected && (
+        kgIdCandidates.includes(normalizePlaylistId(p.id)) ||
+        (p.listid != null && kgIdCandidates.includes(normalizePlaylistId(p.listid)))
+      ))
+    }
+    return false
+  }, [info.source, info.id, isWyCreator, txCreatedPlaylists, kgPlaylists, kgIdCandidates])
+
+  const isSubscribed = info.source === 'wy' ? isWySubscribed : info.source === 'tx' ? isTxSubscribed : isKgSubscribed
+
+  const showSubscribeButton = useMemo(() => {
+    if (info.source === 'wy') return !isWyCreator
+    if (info.source === 'tx') return !!txCookie && !isCreator
+    if (info.source === 'kg') return !!kgCookie && !isCreator
+    return false
+  }, [info.source, isWyCreator, isCreator, txCookie, kgCookie])
+
+  const toggleSubscribe = useCallback(async() => {
+    const newSubState = !isSubscribed
+    if (info.source === 'wy') {
+      wyApi.subPlaylist(String(info.id), newSubState).then(() => {
+        toast(newSubState ? '收藏成功' : '取消收藏成功')
+        if (newSubState) {
+          addWySubscribedPlaylist({
+            id: info.id,
+            userId: detailInfo.userId as number,
+            name: detailInfo.name,
+            coverImgUrl: detailInfo.imgUrl || '',
+            trackCount: (info.total || 0) as number,
+          })
+        } else {
+          removeWySubscribedPlaylist(info.id)
+        }
+      }).catch((err: any) => {
+        toast(`操作失败: ${err.message}，可能是Cookie已失效，请重新登录`)
+      })
+      return
+    }
+    if (info.source === 'tx') {
+      try {
+        const tid = normalizePlaylistId(info.id)
+        await txUserApi.favPlaylist(tid, newSubState)
+        if (newSubState) {
+          addTxCollectedPlaylist({
+            id: tid,
+            tid: Number(tid) || 0,
+            dirid: 0,
+            name: detailInfo.name || info.name,
+            cover: detailInfo.imgUrl || info.img || '',
+            songCount: Number(detailInfo.total ?? info.total ?? 0),
+            desc: detailInfo.desc || '',
+            isFavorites: false,
+            isCollected: true,
+          })
+        } else {
+          removeTxCollectedPlaylist(tid)
+        }
+        toast(newSubState ? '收藏成功' : '取消收藏成功')
+      } catch (err: any) {
+        toast(`操作失败: ${err?.message ?? err}`)
+      }
+      return
+    }
+    if (info.source === 'kg') {
+      if (!kgCookie) return
+      try {
+        if (newSubState) {
+          const ownerId = Number(String(detailInfo.userId ?? '').replace(/\D/g, '')) || 0
+          const gcid = String(detailInfo.globalCollectionId ?? '').replace(/^collection_/, '')
+          const listCreateListid = Number(normalizePlaylistId(detailInfo.listid ?? info.id)) || 0
+          if (!ownerId || !gcid) throw new Error('该歌单缺少收藏所需信息')
+          const res = await kgSubscribePlaylist(kgCookie, {
+            name: detailInfo.name || info.name,
+            list_create_userid: ownerId,
+            list_create_listid: listCreateListid,
+            list_create_gid: gcid,
+            type: 1,
+          })
+          if (!res.success) throw new Error(res.message || '收藏失败')
+        } else {
+          const entry = userState.kg_subscribed_playlists.find(p => {
+            if (!p.isCollected) return false
+            if (kgIdCandidates.includes(normalizePlaylistId(p.id))) return true
+            return p.listid != null && kgIdCandidates.includes(normalizePlaylistId(p.listid))
+          })
+          const listid = entry?.listid
+          if (listid == null) throw new Error('未找到已收藏的歌单记录，请先到「酷狗歌单」页刷新后重试')
+          const res = await kgUnsubscribePlaylist(kgCookie, Number(listid))
+          if (!res.success) throw new Error(res.message || '取消收藏失败')
+        }
+        // 收藏状态以平台为准：重新拉一次用户歌单（自建 + 收藏）写回 store
+        const result = await getKgUserPlaylists(kgCookie)
+        if (result.success && result.data) {
+          const all = [...(result.data.createdList || []), ...(result.data.collectedList || [])]
+          setKgSubscribedPlaylists(all.map((p: any) => ({
+            id: p.id || `kg_${p.listid}`,
+            listid: p.listid,
+            name: p.name,
+            cover: p.cover,
+            songCount: p.songCount,
+            desc: p.desc,
+            isCollected: p.isCollected || false,
+          })))
+        }
+        toast(newSubState ? '收藏成功' : '取消收藏成功')
+      } catch (err: any) {
+        toast(`操作失败: ${err?.message ?? err}`)
+      }
+    }
+  }, [isSubscribed, info, detailInfo, kgCookie, kgIdCandidates])
 
   return (
     <>

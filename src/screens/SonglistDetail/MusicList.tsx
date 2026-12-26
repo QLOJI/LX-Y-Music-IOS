@@ -146,6 +146,9 @@ export default forwardRef<MusicListType, MusicListProps>(({ componentId, isCreat
           playCount: info.play_count || detail.play_count || '',
           imgUrl: info.img ?? detail.img,
           userId: info.userId || detail.userId,
+          // 【第 294 轮】酷狗收藏歌单所需归属信息（详情接口返回时透传）
+          listid: (info as any).listid ?? (detail as any).listid,
+          globalCollectionId: (detail as any).globalCollectionId ?? (info as any).globalCollectionId,
           total: listDetailInfo.total,
         })
 

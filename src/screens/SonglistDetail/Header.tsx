@@ -104,6 +104,9 @@ export interface DetailInfo {
   imgUrl?: string
   userId?: string | number
   total?: number
+  // 【第 294 轮】酷狗歌单收藏所需归属信息（详情接口能拿到时透传）
+  listid?: string | number
+  globalCollectionId?: string
 }
 
 export default forwardRef<HeaderType, HeaderProps>(
