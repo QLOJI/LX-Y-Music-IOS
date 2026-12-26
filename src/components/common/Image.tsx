@@ -13,6 +13,8 @@ export interface ImageProps extends ViewProps {
   cache?: boolean
   resizeMode?: ImageResizeMode
   onError?: (url: string | number) => void
+  /** 【第 302 轮】忽略下拉刷新图片纪元（迷你播放器封面等常驻图不随歌单列表刷新而重新下载） */
+  ignoreImageEpoch?: boolean
 }
 
 
@@ -42,11 +44,14 @@ const EmptyPic = memo(({ style, nativeID }: { style: ImageProps['style'], native
 })
 EmptyPic.displayName = 'CommonImageEmptyPic'
 
-const Image = memo(({ url, resizeMode = 'cover', style, onError, nativeID }: ImageProps) => {
+const Image = memo(({ url, resizeMode = 'cover', style, onError, nativeID, ignoreImageEpoch = false }: ImageProps) => {
   const [isError, setError] = useState(false)
   // 【第 191 轮】下拉刷新推进纪元：远程图 URL 末尾加 #lxcb=<纪元>，换缓存键重新下载。
   const [imageEpoch, setImageEpoch] = useState(getImageEpoch)
-  useEffect(() => subscribeImageEpoch(setImageEpoch), [])
+  useEffect(() => {
+    if (ignoreImageEpoch) return
+    return subscribeImageEpoch(setImageEpoch)
+  }, [ignoreImageEpoch])
   const urlRef = useRef(url)
   urlRef.current = url
   // 【第 67 轮】封面自动重试的账本
@@ -129,7 +134,7 @@ const Image = memo(({ url, resizeMode = 'cover', style, onError, nativeID }: Ima
   // 它们本来就是本地读取、不存在网络往返，没必要把它们也换掉去承担行为差异。
   const isRemoteUri = typeof uri == 'string' && /^https?:\/\//i.test(uri)
   // 【第 191 轮】下拉刷新推进纪元：片段只参与本地缓存键、不发给服务器（签名 URL 安全）。
-  const displayUri = isRemoteUri && imageEpoch > 0
+  const displayUri = isRemoteUri && imageEpoch > 0 && !ignoreImageEpoch
     ? `${uri}${uri!.includes('#') ? '&' : '#'}lxcb=${imageEpoch}`
     : uri
   // FastImage 只认 cover/contain/stretch/center 四种，RN 的 ImageResizeMode 还多一个 repeat；
