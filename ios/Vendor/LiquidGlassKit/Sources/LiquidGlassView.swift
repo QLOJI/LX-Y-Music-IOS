@@ -926,6 +926,10 @@ final class LiquidGlassView: MTKView {
         guard isPaused else {
             holdFrozenFrameAfterReturn = false
             lastCaptureAt = 0
+            // 【第 294 轮】可见态的内容变更（含「被盖住但玻璃没暂停」的情况）：下一拍直接按模型
+            // 根视图采一帧并放行一次 —— 不依赖 live CABackdrop 的均匀/沉降判据。
+            forceRootCaptureOnce = true
+            acceptRootCaptureOnce = true
             return
         }
         scheduleHiddenContentRefresh()
@@ -1497,6 +1501,12 @@ final class LiquidGlassView: MTKView {
         // 收尾那一两拍（合成可能还没完全落地）的 live 采景立刻接替 —— 那一下就是用户
         // 看到的「返回主界面时闪一下、透过画面和背景短暂不一致」。
         acceptNextCleanCapture = !usedBackdropFrozen
+        // 【第 294 轮】暂停期间内容变过：这一拍是模型根视图采景（确定性输出、与转场位移无关，
+        // forceRootCaptureOnce / acceptRootCaptureOnce 上面已置位），临时放行转场/禁采门，让恢复
+        // 当拍就把新背景采到手并同步 draw —— 不再等 0.3s 落地沉降窗、也不靠 live CABackdrop
+        // 对平滑背景的均匀/沉降判据（此前 tab 栏先更新、迷你播放器栏慢一截）。
+        let resumeAllowWas = allowCaptureDuringTransition
+        if contentChangedWhilePaused { allowCaptureDuringTransition = true }
         hasPresentedFrame = false
         beginCaptureSettleWindow()
         captureBackground()
@@ -1511,6 +1521,8 @@ final class LiquidGlassView: MTKView {
         // MTKView 在 isPaused == YES 时手动 draw 是官方支持的手动渲染路径（setPaused 也要到
         // 复位之后才把 isPaused 置回 false），所以这一帧一定画得出去；drawable / 渲染描述符
         // 未就绪时 draw(_:) 内部按既有分支安全返回（保持原样等下一 tick，不会崩、不会画错）。
+        // 【第 294 轮】上面为内容变更临时放行的转场/禁采门到此恢复原值。
+        allowCaptureDuringTransition = resumeAllowWas
         if forceRootOnResume || usedBackdropFrozen {
             // 这一脚只呈现手上那张帧；关掉 autoCapture，避免同一拍又走一次 CABackdrop。
             let autoCaptureEnabled = autoCapture
