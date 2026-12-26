@@ -379,15 +379,15 @@ export default memo(() => {
             keyExtractor={item => `${item.id}-${item.isCollected ? 'collected' : 'created'}`}
             showsVerticalScrollIndicator={false}
             ListEmptyComponent={
-              // 下拉刷新期间不显示「暂无数据」/未登录占位，只保留下拉动画。
-              (loading || refreshing) ? null : (
-                <View style={styles.emptyContainer}>
-                  {/* 无 Cookie 时不能只说「列表为空」，否则用户分不清「没登录」和「歌单被清空」 */}
-                  <Text style={styles.emptyText}>
-                    {kgCookie ? (playlists.length === 0 ? t('list_empty') : '') : t('kg_cookie_not_set')}
-                  </Text>
-                </View>
-              )
+              // 【第 302 轮】下拉刷新期间不再卸载空占位（原来返回 null）：空列表被下拉后 contentSize
+              // 从空占位高度骤降到 0，UIScrollView 会把负偏移夹回 0 → 松手/刷新时「猛的弹跳一下」。
+              // 现在容器常驻、刷新期间仅把文字透明（视觉仍等同不显示占位，高度不变）。
+              <View style={styles.emptyContainer}>
+                {/* 无 Cookie 时不能只说「列表为空」，否则用户分不清「没登录」和「歌单被清空」 */}
+                <Text style={[styles.emptyText, (loading || refreshing) ? { opacity: 0 } : null]}>
+                  {kgCookie ? (playlists.length === 0 ? t('list_empty') : '') : t('kg_cookie_not_set')}
+                </Text>
+              </View>
             }
           />
           </Animated.View>

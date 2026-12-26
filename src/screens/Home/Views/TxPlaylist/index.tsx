@@ -390,14 +390,13 @@ export default memo(() => {
             keyExtractor={item => `${item.id}-${item.isCollected ? 'collected' : 'created'}`}
             showsVerticalScrollIndicator={false}
             ListEmptyComponent={
-              // 下拉刷新期间不显示「暂无数据」占位，只保留下拉动画。
-              (loading || refreshing) ? null : (
-                <View style={styles.emptyContainer}>
-                  <Text style={styles.emptyText}>
-                    {playlists.length === 0 ? t('list_empty') : ''}
-                  </Text>
-                </View>
-              )
+              // 【第 302 轮】同酷狗歌单：下拉刷新期间不卸载空占位（返回 null 会让 contentSize 骤变 →
+              // 偏移被夹回 0 = 猛弹跳一下）；容器常驻、刷新期间仅文字透明。
+              <View style={styles.emptyContainer}>
+                <Text style={[styles.emptyText, (loading || refreshing) ? { opacity: 0 } : null]}>
+                  {playlists.length === 0 ? t('list_empty') : ''}
+                </Text>
+              </View>
             }
           />
           </Animated.View>
