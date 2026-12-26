@@ -55,6 +55,8 @@ export interface InitState {
   wy_vip_type: number
   tx_liked_song_ids: Set<string>
   tx_subscribed_playlists: TxPlaylistInfo[]
+  // 【第 294 轮】QQ 收藏歌单（收藏别人的歌单；tx_subscribed_playlists 只存自建歌单）
+  tx_collected_playlists: TxPlaylistInfo[]
   kg_liked_song_ids: Set<string>
   kg_subscribed_playlists: KgPlaylistInfo[]
 }
@@ -68,6 +70,7 @@ const state: InitState = {
   wy_vip_type: 0,
   tx_liked_song_ids: new Set(),
   tx_subscribed_playlists: [],
+  tx_collected_playlists: [],
   kg_liked_song_ids: new Set(),
   kg_subscribed_playlists: [],
 }

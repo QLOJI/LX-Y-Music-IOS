@@ -52,6 +52,11 @@ export class StateEvent extends Event {
     this.emit('txSubscribedPlaylistsChanged')
   }
 
+  // 【第 294 轮】QQ 收藏歌单（收藏的他人歌单，区别于 txSubscribedPlaylists 的自建歌单）
+  txCollectedPlaylistsChanged() {
+    this.emit('txCollectedPlaylistsChanged')
+  }
+
   kgSubscribedPlaylistsChanged() {
     this.emit('kgSubscribedPlaylistsChanged')
   }

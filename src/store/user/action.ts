@@ -209,6 +209,27 @@ export const removeTxSubscribedPlaylist = (id: string | number) => {
   global.state_event.txSubscribedPlaylistsChanged()
 }
 
+// 【第 294 轮】QQ 收藏歌单（收藏的他人歌单）：与自建歌单列表分开存，爱心状态 / 取消收藏按它判定。
+export const setTxCollectedPlaylists = (playlists: TxPlaylistInfo[]) => {
+  state.tx_collected_playlists = playlists
+  global.state_event.txCollectedPlaylistsChanged()
+}
+export const addTxCollectedPlaylist = (playlist: TxPlaylistInfo) => {
+  const id = String(playlist.id).replace(/^tx__/, '')
+  if (state.tx_collected_playlists.some(p => String(p.id).replace(/^tx__/, '') === id)) return
+  state.tx_collected_playlists = [playlist, ...state.tx_collected_playlists]
+  global.state_event.txCollectedPlaylistsChanged()
+}
+export const removeTxCollectedPlaylist = (id: string | number) => {
+  const strId = String(id).replace(/^tx__/, '')
+  const index = state.tx_collected_playlists.findIndex(p => String(p.id).replace(/^tx__/, '') === strId)
+  if (index < 0) return
+  const newList = [...state.tx_collected_playlists]
+  newList.splice(index, 1)
+  state.tx_collected_playlists = newList
+  global.state_event.txCollectedPlaylistsChanged()
+}
+
 export const setKgLikedSongs = (ids: Array<string | number>) => {
   state.kg_liked_song_ids = new Set(ids.map(String))
   global.state_event.kgLikedListChanged()

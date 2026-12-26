@@ -207,6 +207,22 @@ export const useTxSubscribedPlaylists = () => {
   return list
 }
 
+/** 【第 294 轮】QQ 收藏歌单（收藏的他人歌单）列表。 */
+export const useTxCollectedPlaylists = () => {
+  const [list, setList] = useState(() => state.tx_collected_playlists)
+  useEffect(() => {
+    const handleUpdate = () => {
+      setList([...state.tx_collected_playlists])
+    }
+    global.state_event.on('txCollectedPlaylistsChanged', handleUpdate)
+    handleUpdate()
+    return () => {
+      global.state_event.off('txCollectedPlaylistsChanged', handleUpdate)
+    }
+  }, [])
+  return list
+}
+
 export const useIsKgLiked = (songId: string | number) => {
   const strId = String(songId)
   const [isLiked, setIsLiked] = useState(() => state.kg_liked_song_ids.has(strId))
