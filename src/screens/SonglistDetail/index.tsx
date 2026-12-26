@@ -118,7 +118,19 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
     return false
   }, [info.source, info.id, isWyCreator, txCreatedPlaylists, kgPlaylists, kgIdCandidates])
 
-  const isSubscribed = info.source === 'wy' ? isWySubscribed : info.source === 'tx' ? isTxSubscribed : isKgSubscribed
+  const storeSubscribed = info.source === 'wy' ? isWySubscribed : info.source === 'tx' ? isTxSubscribed : isKgSubscribed
+  // 【第 299 轮】点击爱心即时反馈：先本地乐观翻转（不等网络往返），成功由 store 追上、失败回滚到
+  // store 真实状态；请求进行中忽略连点。换歌单时清掉覆盖值。
+  const [subOverride, setSubOverride] = useState<boolean | null>(null)
+  const subBusyRef = useRef(false)
+  const isSubscribed = subOverride ?? storeSubscribed
+  useEffect(() => {
+    if (subOverride !== null && subOverride === storeSubscribed) setSubOverride(null)
+  }, [subOverride, storeSubscribed])
+  useEffect(() => {
+    setSubOverride(null)
+    subBusyRef.current = false
+  }, [info.id, info.source])
 
   const showSubscribeButton = useMemo(() => {
     if (info.source === 'wy') return !isWyCreator
@@ -128,10 +140,14 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
   }, [info.source, isWyCreator, isCreator, txCookie, kgCookie])
 
   const toggleSubscribe = useCallback(async() => {
-    const newSubState = !isSubscribed
+    if (subBusyRef.current) return
+    if (info.source === 'kg' && !kgCookie) return
+    const newSubState = !(subOverride ?? storeSubscribed)
+    subBusyRef.current = true
+    setSubOverride(newSubState)
     if (info.source === 'wy') {
-      wyApi.subPlaylist(String(info.id), newSubState).then(() => {
-        toast(newSubState ? '收藏成功' : '取消收藏成功')
+      try {
+        await wyApi.subPlaylist(String(info.id), newSubState)
         if (newSubState) {
           addWySubscribedPlaylist({
             id: info.id,
@@ -143,9 +159,13 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
         } else {
           removeWySubscribedPlaylist(info.id)
         }
-      }).catch((err: any) => {
+        toast(newSubState ? '收藏成功' : '取消收藏成功')
+      } catch (err: any) {
+        setSubOverride(null)
         toast(`操作失败: ${err.message}，可能是Cookie已失效，请重新登录`)
-      })
+      } finally {
+        subBusyRef.current = false
+      }
       return
     }
     if (info.source === 'tx') {
@@ -169,12 +189,14 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
         }
         toast(newSubState ? '收藏成功' : '取消收藏成功')
       } catch (err: any) {
+        setSubOverride(null)
         toast(`操作失败: ${err?.message ?? err}`)
+      } finally {
+        subBusyRef.current = false
       }
       return
     }
     if (info.source === 'kg') {
-      if (!kgCookie) return
       try {
         if (newSubState) {
           const gcid = String(detailInfo.globalCollectionId ?? '').trim()
@@ -218,10 +240,13 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
         }
         toast(newSubState ? '收藏成功' : '取消收藏成功')
       } catch (err: any) {
+        setSubOverride(null)
         toast(`操作失败: ${err?.message ?? err}`)
+      } finally {
+        subBusyRef.current = false
       }
     }
-  }, [isSubscribed, info, detailInfo, kgCookie, kgIdCandidates])
+  }, [info, detailInfo, kgCookie, kgIdCandidates, subOverride, storeSubscribed])
 
   return (
     <>
