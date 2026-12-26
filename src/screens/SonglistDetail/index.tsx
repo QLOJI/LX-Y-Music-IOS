@@ -450,7 +450,9 @@ const styles = createStyle({
     alignItems: 'center',
     paddingHorizontal: 5,
     paddingVertical: 5,
-    paddingLeft: 10,
+    // 【第 292 轮】搜索框左缘与歌单封面左缘对齐：取与 headerContent.paddingHorizontal 同源
+    // 的 designSpacing.md（同一 createStyle 缩放）；右侧 paddingRight(5) 保持不变。
+    paddingLeft: designSpacing.md,
   },
   searchInput: {
     flex: 1,
