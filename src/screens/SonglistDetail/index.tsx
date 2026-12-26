@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from 'react'
-import { View, BackHandler, TouchableOpacity, ScrollView } from 'react-native'
+import { View, BackHandler, TouchableOpacity, ScrollView, AppState } from 'react-native'
 import MusicList, { type MusicListType } from './MusicList'
 import { type ListInfoItem } from '@/store/songlist/state'
 import { ListInfoContext } from './state'
@@ -26,7 +26,7 @@ import wyApi from '@/utils/musicSdk/wy/user'
 import txUserApi from '@/utils/musicSdk/tx/user'
 import { getUserPlaylists as getKgUserPlaylists, subscribePlaylist as kgSubscribePlaylist, unsubscribePlaylist as kgUnsubscribePlaylist } from '@/utils/musicSdk/kg/utils/api'
 import userState from '@/store/user/state'
-import { addWySubscribedPlaylist, removeWySubscribedPlaylist, addTxCollectedPlaylist, removeTxCollectedPlaylist, setKgSubscribedPlaylists } from '@/store/user/action'
+import { addWySubscribedPlaylist, removeWySubscribedPlaylist, addTxCollectedPlaylist, removeTxCollectedPlaylist, setWySubscribedPlaylists, setTxCollectedPlaylists, setKgSubscribedPlaylists } from '@/store/user/action'
 
 import { type DetailInfo } from '@/screens/SonglistDetail/Header.tsx'
 import LandscapeDetailLayout from '@/components/LandscapeDetailLayout'
@@ -70,6 +70,7 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
   const loggedInUserId = useWyUid()
   const isWySubscribed = useIsWyPlaylistSubscribed(info.id)
   // 【第 294 轮】酷狗 / QQ 歌单也支持收藏（爱心）：登录态 + 已加载的收藏/自建歌单集合。
+  const wyCookie = useSettingValue('common.wy_cookie')
   const kgCookie = useSettingValue('common.kg_cookie')
   const txCookie = useSettingValue('common.tx_cookie')
   const kgPlaylists = useKgSubscribedPlaylists()
@@ -131,6 +132,64 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
     setSubOverride(null)
     subBusyRef.current = false
   }, [info.id, info.source])
+  // 【第 301 轮】进入歌单详情 / App 回到前台时向平台拉一次「收藏歌单」真实列表，让其它设备上
+  // 收藏 / 取消的结果也能同步成实心红心 / 空心（此前只有启动与本机操作会更新本地缓存）。
+  // 拉到后清掉乐观覆盖，以平台结果为准；失败静默保留现有状态。
+  useEffect(() => {
+    if (!info.id || !info.source) return
+    let cancelled = false
+    const refreshCollected = () => {
+      if (info.source === 'wy') {
+        if (!wyCookie || !loggedInUserId) return
+        wyApi.getUserPlaylists(loggedInUserId, wyCookie).then((playlists: any[]) => {
+          if (cancelled) return
+          setWySubscribedPlaylists(playlists)
+          setSubOverride(null)
+        }).catch(() => {})
+      } else if (info.source === 'tx') {
+        if (!txCookie) return
+        txUserApi.getFavPlaylists(1, 100).then((result: any) => {
+          if (cancelled) return
+          setTxCollectedPlaylists((result?.list || []).map((p: any) => ({
+            id: String(p.id),
+            tid: p.tid,
+            dirid: p.dirid ?? 0,
+            name: p.name,
+            cover: p.cover || '',
+            songCount: p.songCount || 0,
+            desc: p.desc || '',
+            isFavorites: false,
+            isCollected: true,
+          })))
+          setSubOverride(null)
+        }).catch(() => {})
+      } else if (info.source === 'kg') {
+        if (!kgCookie) return
+        getKgUserPlaylists(kgCookie).then((result: any) => {
+          if (cancelled || !result?.success || !result.data) return
+          const all = [...(result.data.createdList || []), ...(result.data.collectedList || [])]
+          setKgSubscribedPlaylists(all.map((p: any) => ({
+            id: p.id || `kg_${p.listid}`,
+            listid: p.listid,
+            name: p.name,
+            cover: p.cover,
+            songCount: p.songCount,
+            desc: p.desc,
+            isCollected: p.isCollected || false,
+          })))
+          setSubOverride(null)
+        }).catch(() => {})
+      }
+    }
+    refreshCollected()
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refreshCollected()
+    })
+    return () => {
+      cancelled = true
+      subscription.remove()
+    }
+  }, [info.id, info.source, wyCookie, txCookie, kgCookie, loggedInUserId])
 
   const showSubscribeButton = useMemo(() => {
     if (info.source === 'wy') return !isWyCreator
