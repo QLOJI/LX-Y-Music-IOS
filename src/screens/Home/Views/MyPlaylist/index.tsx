@@ -26,6 +26,7 @@ import Menu, { type MenuType, type Position } from '@/components/common/Menu'
 import PlaylistEditModal, { type PlaylistEditModalType } from './PlaylistEditModal'
 import SwipeBackArea from '@/components/common/SwipeBackArea'
 import { bumpImageEpoch } from '@/utils/imageEpoch'
+import { playlistListSignature } from '@/utils/playlistSignature'
 import MusicInfoOnline = LX.Music.MusicInfoOnline
 
 // lockHold 把 onScroll 作为原生事件映射（Animated.event + useNativeDriver），
@@ -102,6 +103,8 @@ export default memo(() => {
   }, [cookie, uid])
 
   const onRefresh = useCallback(() => {
+    // 【第 294 轮】只有用户下拉刷新才推进图片纪元（强制重载封面）。
+    bumpImageEpoch()
     if (!cookie || !uid) {
       setLoading(false)
       setWySubscribedPlaylists([])
@@ -120,11 +123,17 @@ export default memo(() => {
       })
   }, [cookie, uid])
 
-  // 从歌单详情返回 / 重新进入本页：静默重取歌单信息，并推进图片纪元让封面图标重新加载。
+  // 【第 294 轮】从歌单详情返回 / 重新进入本页：静默重取并比对内容签名，只有歌单内容
+  // （名称 / 封面 / 歌曲数 / 简介）真的变了才更新列表并推进图片纪元 —— 以前每次进入都
+  // bumpImageEpoch + 重设整份列表，封面图标会全部重新加载（不断刷新）。
   const refreshOnReturn = useCallback(() => {
-    bumpImageEpoch()
-    onRefresh()
-  }, [onRefresh])
+    if (!cookie || !uid) return
+    wyApi.getUserPlaylists(uid, cookie).then((playlists: any[]) => {
+      if (playlistListSignature(playlists) === playlistListSignature(userState.wy_subscribed_playlists)) return
+      setWySubscribedPlaylists(playlists)
+      bumpImageEpoch()
+    }).catch(() => {})
+  }, [cookie, uid])
 
   useEffect(() => {
     const onBackPress = () => {

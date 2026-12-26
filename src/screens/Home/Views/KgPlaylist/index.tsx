@@ -25,6 +25,7 @@ import SwipeBackArea from '@/components/common/SwipeBackArea'
 import { setNavActiveId } from '@/core/common'
 import { useBottomOverlayInset } from '@/store/common/hook'
 import { bumpImageEpoch } from '@/utils/imageEpoch'
+import { playlistListSignature } from '@/utils/playlistSignature'
 
 interface PlaylistInfo {
   id: string
@@ -84,21 +85,27 @@ export default memo(() => {
 
   const playlists = activeTab === 'created' ? createdPlaylists : collectedPlaylists
 
+  // 【第 294 轮】上一次应用的歌单列表内容签名：返回时静默重取只在签名变化时才更新列表，
+  // 避免每次进入都把整份列表换新、封面图标全部重新加载。
+  const listSigRef = useRef('')
+
   // 取歌单。三种模式（用户第 16 轮第 7 条：刷新动画只能由「用户真的下拉」触发）：
   //   'initial' 首载 —— 列表还没挂（listReady 闸门），loading 只喂加载占位；
   //   'pull'    用户下拉 —— 只有这一条路径会把 RefreshControl 的 refreshing 置位；
-  //   'silent'  程序触发的重取（新建 / 删除歌单之后）—— 两者都不动，列表原地换数据，
+  //   'silent'  程序触发的重取（新建 / 删除歌单 / 返回本页）—— 两者都不动，列表原地换数据，
   //             不再出现「点完删除，顶部自己弹一次下拉动画再回弹」的上跳。
-  const fetchPlaylists = useCallback(async(mode: 'initial' | 'pull' | 'silent' = 'initial') => {
+  // 返回内容签名是否变化（调用方据此决定要不要推进图片纪元刷新封面）。
+  const fetchPlaylists = useCallback(async(mode: 'initial' | 'pull' | 'silent' = 'initial'): Promise<boolean> => {
     if (!kgCookie) {
       // 静默清空会让用户误以为歌单被删光了：与失败路径的 toast 保持一致给出提示。
       // 只在非刷新时提示，避免下拉刷新反复弹
       if (mode !== 'pull') toast(t('kg_cookie_not_set'))
+      listSigRef.current = ''
       setCreatedPlaylists([])
       setCollectedPlaylists([])
       setLoading(false)
       setListReady(true)
-      return
+      return false
     }
     try {
       if (mode === 'pull') {
@@ -108,8 +115,16 @@ export default memo(() => {
       }
       const result = await getUserPlaylists(kgCookie)
       if (result.success && result.data) {
-        setCreatedPlaylists((result.data.createdList || []) as PlaylistInfo[])
-        setCollectedPlaylists((result.data.collectedList || []) as PlaylistInfo[])
+        const nextCreated = (result.data.createdList || []) as PlaylistInfo[]
+        const nextCollected = (result.data.collectedList || []) as PlaylistInfo[]
+        const nextSig = `${playlistListSignature(nextCreated)}\n##\n${playlistListSignature(nextCollected)}`
+        const changed = nextSig !== listSigRef.current
+        if (changed || mode === 'pull' || mode === 'initial') {
+          listSigRef.current = nextSig
+          setCreatedPlaylists(nextCreated)
+          setCollectedPlaylists(nextCollected)
+        }
+        return changed
       } else if (mode !== 'pull') {
         toast(`获取歌单失败: ${result.message}`)
       }
@@ -124,6 +139,7 @@ export default memo(() => {
       setRefreshing(false)
       setListReady(true)
     }
+    return false
   }, [kgCookie, t])
 
   useEffect(() => {
@@ -148,14 +164,18 @@ export default memo(() => {
   }, [])
 
   const onRefresh = useCallback(() => {
+    // 【第 294 轮】只有用户下拉刷新才推进图片纪元（强制重载封面）。
+    bumpImageEpoch()
     void fetchPlaylists('pull')
   }, [fetchPlaylists])
 
-  // 从歌单详情返回 / 重新进入本页（右滑、返回键、底部「我的」tab 等任意路径）：
-  // 静默重取歌单信息 + 推进图片纪元刷新封面图标。
+  // 【第 294 轮】从歌单详情返回 / 重新进入本页（右滑、返回键、底部「我的」tab 等任意路径）：
+  // 静默重取并比对内容签名，只有歌单内容真的变了才更新列表 + 推进图片纪元（封面跟着刷新）；
+  // 不再每次进入都 bumpImageEpoch（那是封面不断刷新的根源）。
   const refreshOnReturn = useCallback(() => {
-    bumpImageEpoch()
-    void fetchPlaylists('silent')
+    void fetchPlaylists('silent').then(changed => {
+      if (changed) bumpImageEpoch()
+    })
   }, [fetchPlaylists])
 
   useEffect(() => {

@@ -24,6 +24,7 @@ import SwipeBackArea from '@/components/common/SwipeBackArea'
 import { setNavActiveId } from '@/core/common'
 import { useBottomOverlayInset } from '@/store/common/hook'
 import { bumpImageEpoch } from '@/utils/imageEpoch'
+import { playlistListSignature } from '@/utils/playlistSignature'
 
 interface PlaylistInfo {
   id: string
@@ -82,7 +83,7 @@ export default memo(() => {
 
   const playlists = activeTab === 'created' ? createdPlaylists : collectedPlaylists
 
-  const fetchCreatedPlaylists = useCallback(async(isRefresh = false) => {
+  const fetchCreatedPlaylists = useCallback(async(isRefresh = false): Promise<PlaylistInfo[] | null> => {
     try {
       const lists = await txUserApi.getCreatedPlaylists()
 
@@ -102,45 +103,71 @@ export default memo(() => {
         }
       }
 
-      setCreatedPlaylists(lists as PlaylistInfo[])
+      return lists as PlaylistInfo[]
     } catch (err: any) {
       console.error('获取自建歌单失败:', err)
       if (!isRefresh) {
         toast(`获取自建歌单失败: ${err.message}`)
       }
+      return null
     }
   }, [])
 
-  const fetchCollectedPlaylists = useCallback(async(isRefresh = false) => {
+  const fetchCollectedPlaylists = useCallback(async(isRefresh = false): Promise<PlaylistInfo[] | null> => {
     try {
       const result = await txUserApi.getFavPlaylists(1, 50)
-      setCollectedPlaylists((result.list || []) as PlaylistInfo[])
+      return (result.list || []) as PlaylistInfo[]
     } catch (err: any) {
       console.error('获取收藏歌单失败:', err)
       if (!isRefresh) {
         toast(`获取收藏歌单失败: ${err.message}`)
       }
+      return null
     }
   }, [])
+
+  // 【第 294 轮】上一次应用的歌单列表内容签名：返回时静默重取只在签名变化时才更新列表，
+  // 避免每次进入都把整份列表换新、封面图标全部重新加载。
+  const listSigRef = useRef({ created: '', collected: '' })
 
   // 取歌单。三种模式（用户第 16 轮第 7 条：刷新动画只能由「用户真的下拉」触发）：
   //   'initial' 首载 —— 列表还没挂（listReady 闸门），loading 只喂加载占位；
   //   'pull'    用户下拉 —— 只有这一条路径会把 RefreshControl 的 refreshing 置位；
-  //   'silent'  程序触发的重取（新建 / 删除歌单之后）—— 两者都不动，列表原地换数据，
+  //   'silent'  程序触发的重取（新建 / 删除歌单 / 返回本页）—— 两者都不动，列表原地换数据，
   //             不再出现「点完删除，顶部自己弹一次下拉动画再回弹」的上跳。
-  const fetchPlaylists = useCallback(async(mode: 'initial' | 'pull' | 'silent' = 'initial') => {
+  // 返回内容签名是否变化（调用方据此决定要不要推进图片纪元刷新封面）。
+  const fetchPlaylists = useCallback(async(mode: 'initial' | 'pull' | 'silent' = 'initial'): Promise<boolean> => {
     try {
       if (mode === 'pull') {
         setRefreshing(true)
       } else if (mode === 'initial') {
         setLoading(true)
       }
-      await Promise.all([
+      const [created, collected] = await Promise.all([
         fetchCreatedPlaylists(mode !== 'pull'),
         fetchCollectedPlaylists(mode !== 'pull'),
       ])
+      let changed = false
+      if (created) {
+        const sig = playlistListSignature(created)
+        if (sig !== listSigRef.current.created) changed = true
+        if (sig !== listSigRef.current.created || mode !== 'silent') {
+          listSigRef.current.created = sig
+          setCreatedPlaylists(created)
+        }
+      }
+      if (collected) {
+        const sig = playlistListSignature(collected)
+        if (sig !== listSigRef.current.collected) changed = true
+        if (sig !== listSigRef.current.collected || mode !== 'silent') {
+          listSigRef.current.collected = sig
+          setCollectedPlaylists(collected)
+        }
+      }
+      return changed
     } catch (err: any) {
       console.error('获取歌单失败:', err)
+      return false
     } finally {
       // 闸门与 loading 同批落位：列表挂载那一帧 loading 已经是 false。
       setLoading(false)
@@ -169,14 +196,18 @@ export default memo(() => {
   }, [])
 
   const onRefresh = useCallback(() => {
+    // 【第 294 轮】只有用户下拉刷新才推进图片纪元（强制重载封面）。
+    bumpImageEpoch()
     void fetchPlaylists('pull')
   }, [fetchPlaylists])
 
-  // 从歌单详情返回 / 重新进入本页（右滑、返回键、底部「我的」tab 等任意路径）：
-  // 静默重取歌单信息 + 推进图片纪元刷新封面图标。
+  // 【第 294 轮】从歌单详情返回 / 重新进入本页（右滑、返回键、底部「我的」tab 等任意路径）：
+  // 静默重取并比对内容签名，只有歌单内容真的变了才更新列表 + 推进图片纪元（封面跟着刷新）；
+  // 不再每次进入都 bumpImageEpoch（那是封面不断刷新的根源）。
   const refreshOnReturn = useCallback(() => {
-    bumpImageEpoch()
-    void fetchPlaylists('silent')
+    void fetchPlaylists('silent').then(changed => {
+      if (changed) bumpImageEpoch()
+    })
   }, [fetchPlaylists])
 
   useEffect(() => {
