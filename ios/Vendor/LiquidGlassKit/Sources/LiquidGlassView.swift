@@ -1418,7 +1418,14 @@ final class LiquidGlassView: MTKView {
         let contentChangedWhilePaused = contentRefreshPending
         if contentChangedWhilePaused {
             holdFrozenFrameAfterReturn = false
-            forceRootCaptureOnNextResume = false
+            // 【第 291 轮】恢复拍仍按模型根视图采一帧并强制接收（第 278 轮的 acceptRootCaptureOnce
+            // 此前只给隐藏期补刷用）：迷你播放器背后常是平滑纯色/渐变，analyzeCapture 判「均匀」会被
+            // 沿用门挡到沉降窗/静默窗结束；Tab 栏背后有列表文字（非均匀）立刻更新 —— 返回主界面
+            // 时两栏背景不一致（用户第 291 轮）。模型根视图是确定性输出，放行这一帧；转场门还没
+            // 开时标记保留到落地后第一拍（守卫全过之后才消费）。
+            forceRootCaptureOnNextResume = true
+            forceRootCaptureOnce = true
+            acceptRootCaptureOnce = true
             forceFreshFirstBackdropCapture = false
             skipNextCaptureOnce = false
             frozenFrameUsesBackdrop = false
@@ -2221,6 +2228,13 @@ final class LiquidGlassView: MTKView {
             // 漏出整幅黑。窗口内继续沿用，最迟 captureSettleDuration 到点放行。
             if !shouldHold, isInsideCaptureSettleWindow(now) {
                 shouldHold = true
+            }
+            // 【第 291 轮】内容变更后的恢复（acceptNextCleanCapture 待接受 / contentRefreshPending
+            // 未清）遇到非近黑的均匀帧：那就是真实的纯色 / 平滑渐变背景（迷你播放器区域常见），
+            // 不再被均匀沿用与沉降窗挡住 —— 半成品黑带仍由 lastCaptureHadPartialBlack 挡住，
+            // 不会把未合成帧放出去。冷启动等无内容变更的路径两标志都为假，行为不变。
+            if shouldHold, !lastCaptureHadPartialBlack, acceptNextCleanCapture || contentRefreshPending {
+                shouldHold = false
             }
         } else {
             consecutiveUniformFrames = 0
