@@ -11,21 +11,8 @@ import { useTheme } from '@/store/theme/hook'
 import { createStyle, toast } from '@/utils/tools'
 import { applyFixedOpacity } from '@/utils/colorOpacity'
 import { getQualityBadgeByQuality } from '@/utils/musicQualityBadge'
+import { getSourceAbbr } from '@/utils/sourceAbbr'
 import { switchMusicQuality } from '@/core/player/player'
-
-// 平台英文缩写映射（用户指定：酷狗=KG，网易=WY，企鹅=QQ，酷我=KW，咪咕=MG）
-const SOURCE_ABBR: Record<string, string> = {
-  kg: 'KG',
-  wy: 'WY',
-  tx: 'QQ',
-  kw: 'KW',
-  mg: 'MG',
-  qs: 'QS',
-  local: '本地',
-  xm: 'XM',
-  bilibili: 'BILI',
-  gitee: 'GITEE',
-}
 
 // 【第 203 轮】音质弹层六档（高→低）。选择后按目标档重新取流；不可用/超时由
 // getMusicUrlInfo 的固定天梯自动降级，最终达成档由 playerState.quality 回传。
@@ -77,7 +64,7 @@ export default memo(({ size = 11 }: { size?: number }) => {
       : playMusicInfo.musicInfo
     : null
 
-  const abbr = musicInfo?.source ? (SOURCE_ABBR[musicInfo.source] ?? musicInfo.source.toUpperCase()) : ''
+  const abbr = getSourceAbbr(musicInfo?.source)
 
   const badge = useMemo(() => {
     if (!musicInfo || musicInfo.source === 'local') return null

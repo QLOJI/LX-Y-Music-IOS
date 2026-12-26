@@ -132,9 +132,10 @@ export default memo(({ componentId }: { componentId: string }) => {
   const pagerViewRef = useRef<PagerView>(null)
   const activeIndexRef = useRef(0)
   // 【第 268 轮】点「热门 / 最新」切页：库的 Manager 在 animating 闩锁卡住时直接丢弃
-  // 动画 setPage（此前只有左右滑能切、点按钮没反应）。复用 Home 的恢复链：
-  // 先非动画落回当前原生页清闩锁 → 动画 setPage → 没落页再非动画/重挂兜底。
-  const { pagerKey, requestPage, notifyPageSelected, onPageScroll, onPageScrollStateChanged } = useRecoverablePager(
+  // 动画 setPage（此前只有左右滑能切、点按钮没反应）。复用 Home 的恢复链。
+  // 【第 289 轮】点 Tab 改走 jumpPage（无动画立即跳页）：动画 setPage 在 iOS 上要等整段
+  // 滑动走完、被闩锁吞掉还要等 120/450ms 兜底 —— 用户等不起，点哪页立刻到哪页。
+  const { pagerKey, jumpPage, notifyPageSelected, onPageScroll, onPageScrollStateChanged } = useRecoverablePager(
     pagerViewRef,
     { navId: 'nav_comment', activeIndexRef, resyncOnEnter: false },
   )
@@ -178,8 +179,8 @@ export default memo(({ componentId }: { componentId: string }) => {
     if (index < 0) return
     setActiveId(id)
     activeIndexRef.current = index
-    requestPage(index)
-  }, [requestPage])
+    jumpPage(index)
+  }, [jumpPage])
 
   const onPageSelected = useCallback(({ nativeEvent }: PagerViewOnPageSelectedEvent) => {
     const position = nativeEvent.position

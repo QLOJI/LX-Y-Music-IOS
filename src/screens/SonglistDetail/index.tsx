@@ -129,7 +129,8 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
             <View style={styles.descContainer}>
               {/* 【第 30 轮·图十】歌单简介不再截断成 3 行「...」：整段放进定高的 ScrollView
                   （高度=3 行，见 SONG_LIST_DESC_MAX_HEIGHT），想看全就上下滑（带滚动条提示）。
-                  歌手简介同款，见 ArtistDetail/Header.tsx。 */}
+                  歌手简介同款，见 ArtistDetail/Header.tsx。
+                  【第 289 轮】收藏爱心已移出本行 → 简介左右边界与歌单名完全一致。 */}
               <View style={{ flexGrow: 1, flexShrink: 1 }}>
                 <ScrollView
                   nestedScrollEnabled={true}
@@ -141,32 +142,35 @@ const ListHeader = ({ detailInfo, info, onBack, showSearchBar, searchText, isFuz
                   </Text>
                 </ScrollView>
               </View>
-              {showSubscribeButton && (
-                <TouchableOpacity
-                  style={[
-                    styles.subscribeButton,
-                    // 无固定高度：以图标本体 20（Icon size=20）作可见高度
-                    { borderRadius: buttonRadius(20) },
-                  ]}
-                  onPress={toggleSubscribe}
-                >
-                  <Icon name={isSubscribed ? 'love-filled' : 'love'} color={isSubscribed ? theme['c-liked'] : theme['c-font-label']} size={20} />
-                </TouchableOpacity>
-              )}
             </View>
           </View>
-          <TouchableOpacity
-            style={{
-              ...styles.searchIcon,
-              // 按钮按「按钮透明度」消费：只对底色 alpha 做乘算，图标不受影响
-              backgroundColor: applyOpacity(theme['c-primary-background'], buttonOpacity),
-              // 图标按钮静态高 40（styles.searchIcon.height），行内覆盖「按钮圆角」
-              borderRadius: buttonRadius(40),
-            }}
-            onPress={onToggleSearch}
-          >
-            <Icon name="search-2" size={20} color={theme['c-font-label']} />
-          </TouchableOpacity>
+          {/* 【第 289 轮】搜索图标与收藏爱心同处右列、左右对齐（同为 40×40 按钮） */}
+          <View style={styles.rightActions}>
+            <TouchableOpacity
+              style={{
+                ...styles.searchIcon,
+                // 按钮按「按钮透明度」消费：只对底色 alpha 做乘算，图标不受影响
+                backgroundColor: applyOpacity(theme['c-primary-background'], buttonOpacity),
+                // 图标按钮静态高 40（styles.searchIcon.height），行内覆盖「按钮圆角」
+                borderRadius: buttonRadius(40),
+              }}
+              onPress={onToggleSearch}
+            >
+              <Icon name="search-2" size={20} color={theme['c-font-label']} />
+            </TouchableOpacity>
+            {showSubscribeButton && (
+              <TouchableOpacity
+                style={[
+                  styles.subscribeButton,
+                  // 与搜索图标同尺寸（40×40），按钮圆角按自身高度折算半高
+                  { borderRadius: buttonRadius(40) },
+                ]}
+                onPress={toggleSubscribe}
+              >
+                <Icon name={isSubscribed ? 'love-filled' : 'love'} color={isSubscribed ? theme['c-liked'] : theme['c-font-label']} size={20} />
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
         {showSearchBar && (
           <View style={styles.searchBarContainer}>
@@ -418,11 +422,16 @@ const styles = createStyle({
     flexGrow: 1,
     flexShrink: 1,
   },
+  // 【第 289 轮】右侧操作列：搜索图标在上、收藏爱心在下，同宽同轴（左右对齐）
+  rightActions: {
+    flexDirection: 'column',
+    alignItems: 'center',
+    marginLeft: designSpacing.sm,
+  },
   searchIcon: {
     width: 40,
     height: 40,
     borderRadius: designRadius.pill,
-    marginLeft: designSpacing.sm,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -450,8 +459,8 @@ const styles = createStyle({
     alignItems: 'center',
   },
   subscribeButton: {
-    paddingLeft: 10,
-    paddingRight: 5,
+    width: 40,
+    height: 40,
     justifyContent: 'center',
     alignItems: 'center',
   },
