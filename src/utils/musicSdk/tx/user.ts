@@ -1408,4 +1408,100 @@ export default {
     })
     return true
   },
+
+  /**
+   * 【第 294 轮】收藏 / 取消收藏歌单（QQ 歌单详情页爱心）。
+   * 写接口：music.musicasset.PlaylistFavWrite · FavPlaylist / CancelFavPlaylist，
+   * 参数 { uin, v_playlistId: [歌单 tid] }；与「我喜欢」同一套 needSign ag-1 加密写通道。
+   */
+  async favPlaylist(playlistId: string | number, fav: boolean): Promise<boolean> {
+    const cookie = settingState.setting['common.tx_cookie']
+    if (!cookie) throw new Error('未设置QQ音乐Cookie')
+    const tid = String(playlistId ?? '').replace(/^tx__/, '').replace(/^collection_/, '')
+    if (!/^\d+$/.test(tid)) throw new Error('QQ歌单ID格式不正确')
+
+    const uinMatch = cookie.match(/(?:^|;\s*)uin=(\d+)/) ||
+      cookie.match(/(?:^|;\s*)(?:wxUin|wxuin)=(\d+)/)
+    const uin = uinMatch ? uinMatch[1] : (this.extractUin(cookie) ?? '').replace(/\D/g, '')
+    const musicKey = this.extractMusicKey(cookie)
+    if (!uin) throw new Error('Cookie中未找到可用的 uin，请重新登录QQ音乐')
+    if (!musicKey) throw new Error('Cookie中缺少 qm_keyst/qqmusic_key，请重新登录QQ音乐')
+
+    const gTk = qqHash33(musicKey)
+    const payload = {
+      comm: {
+        ct: 24,
+        cv: 4747474,
+        platform: 'yqq.json',
+        uin,
+        qq: uin,
+        authst: musicKey,
+        tmeLoginType: this.extractLoginType(cookie),
+        g_tk: gTk,
+        g_tk_new_20200303: gTk,
+        format: 'json',
+        inCharset: 'utf-8',
+        outCharset: 'utf-8',
+        notice: 0,
+        need_new_code: 1,
+      },
+      req_0: {
+        module: 'music.musicasset.PlaylistFavWrite',
+        method: fav ? 'FavPlaylist' : 'CancelFavPlaylist',
+        param: {
+          uin,
+          v_playlistId: [parseInt(tid, 10)],
+        },
+      },
+    }
+
+    const requestBody = JSON.stringify(payload)
+    const encryptedBody = encodeAG1Request(requestBody)
+    const sign = await zzcSignV2(requestBody)
+    const url = `${TX_MUSIC_U_FCG_AG1}?_=${Date.now()}&encoding=ag-1&sign=${encodeURIComponent(sign)}`
+
+    const requestObj = httpFetch(url, {
+      method: 'post',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        Referer: 'https://y.qq.com/',
+        'Content-Type': 'text/plain',
+        Cookie: cookie,
+      },
+      body: encryptedBody,
+      binary: true,
+      timeout: 15000,
+    })
+    const { body, statusCode } = await requestObj.promise as any
+    if (statusCode !== 200) throw new Error(`HTTP请求失败，状态码: ${statusCode}`)
+
+    let responseData: any
+    try {
+      responseData = JSON.parse(decodeAG1Response(body))
+    } catch (err: any) {
+      throw new Error(`QQ音乐写入响应解密失败：${err?.message || err}`)
+    }
+
+    const req = responseData?.req_0 || responseData
+    const reqCode = req?.code
+    const data = req?.data || {}
+    const retCode = data?.retCode ?? data?.result
+    const failedIds = Array.isArray(data?.v_failedPlaylistId) ? data.v_failedPlaylistId : []
+    const msg = req?.msg || req?.errMsg || data?.msg || data?.retMsg || ''
+    txLog.info('收藏歌单接口响应(ag-1)', { fav, tid, code: responseData?.code, reqCode, retCode, msg, failedIds })
+    const actionText = fav ? '收藏' : '取消收藏'
+    if (reqCode != null && Number(reqCode) !== 0) {
+      throw new Error(`${actionText}歌单失败${msg ? `：${msg}` : ''}（代码 ${reqCode}）`)
+    }
+    if (retCode != null && Number(retCode) !== 0) {
+      throw new Error(`${actionText}歌单失败${msg ? `：${msg}` : ''}（retCode ${retCode}）`)
+    }
+    if (reqCode == null && retCode == null && Number(responseData?.code) !== 0) {
+      throw new Error(`${actionText}歌单失败（代码 ${responseData?.code}）`)
+    }
+    if (failedIds.length > 0) {
+      throw new Error(`${actionText}歌单失败：平台拒绝（${failedIds.join(',')}）`)
+    }
+    return true
+  },
 }

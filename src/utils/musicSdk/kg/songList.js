@@ -115,6 +115,7 @@ export default {
           name,
           img: pic,
           desc,
+          listid: String(id),
         },
       }
     }
@@ -348,6 +349,10 @@ export default {
         // desc: body.result.info.list_desc,
         author: info.username,
         // play_count: formatPlayCount(info.count),
+        // 【第 294 轮】收藏歌单（cloudlist add_list）需要的归属信息
+        userId: info.userid != null ? String(info.userid) : undefined,
+        listid: info.id,
+        globalCollectionId: info.global_collection_id ? String(info.global_collection_id) : undefined,
       },
     }
   },
@@ -565,6 +570,10 @@ export default {
         desc: info.intro,
         author: info.nickname,
         play_count: formatPlayCount(info.playcount),
+        // 【第 294 轮】收藏歌单（cloudlist add_list）需要的归属信息
+        userId: info.userid != null ? String(info.userid) : (info.user_id != null ? String(info.user_id) : undefined),
+        listid: info.specialid != null ? String(info.specialid) : (info.listid != null ? String(info.listid) : undefined),
+        globalCollectionId: String(id),
       },
     }
   },
