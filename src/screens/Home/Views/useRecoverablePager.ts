@@ -92,15 +92,20 @@ export const useRecoverablePager = (
   const lastScrollAtRef = useRef(0)
 
   /** 只布防恢复链（动画重试 → 非动画硬落位 → 重挂），不自己发 setPage。 */
-  const armFallback = useCallback((index: number) => {
+  const armFallback = useCallback((index: number, animated = true) => {
     clearSwitchTimers()
     pendingIndexRef.current = index
     // 非动画回到「当前原生页」只为清掉卡住的 animating / 交互闩锁，画面不动；
     // 紧接着再发一次动画 setPage，让用户看到的是滑动而不是瞬移。
+    // animated=false（jumpPage 立即跳页）时重试同样走无动画直达，不再把用户拖回滑动动画。
     const retryAnimated = () => {
       if (pendingIndexRef.current !== index) return
-      pagerRef.current?.setPageWithoutAnimation?.(nativeIndexRef.current)
-      pagerRef.current?.setPage?.(index)
+      if (animated) {
+        pagerRef.current?.setPageWithoutAnimation?.(nativeIndexRef.current)
+        pagerRef.current?.setPage?.(index)
+      } else {
+        pagerRef.current?.setPageWithoutAnimation?.(index)
+      }
     }
     // 【第 278 轮】探测 30ms → 120ms：动画第一拍 onPageScroll 经桥回来常晚于 30ms（评论页
     // 列表重/JS 忙时更明显），30ms 就判「没动」重发 setPageWithoutAnimation(当前页)+setPage
@@ -183,6 +188,20 @@ export const useRecoverablePager = (
     armFallback(index)
   }, [armFallback, pagerRef, sendPage])
 
+  /**
+   * 【第 289 轮】立即跳页（非动画）：评论页「热门 / 最新」Tab 用。
+   * 带动画的 setPage 在 iOS 上要等整段 UIPageViewController 滑动走完，动画被 animating 闩锁
+   * 吞掉时还得等 120/450ms 兜底，用户看到的就是「点了要等一会儿才跳」。
+   * 这里直接无动画落页（点哪页立即到哪页），恢复链兜底也保持无动画。
+   */
+  const jumpPage = useCallback((index: number) => {
+    pendingIndexRef.current = index
+    pageRequestAtRef.current = Date.now()
+    lastScrollAtRef.current = 0
+    pagerRef.current?.setPageWithoutAnimation?.(index)
+    armFallback(index, false)
+  }, [armFallback, pagerRef])
+
   // ---- 手势静默看门狗 ----
   const activityAtRef = useRef(0)
   const watchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -263,6 +282,7 @@ export const useRecoverablePager = (
   return {
     pagerKey,
     requestPage,
+    jumpPage,
     trackPageSwitch,
     notifyPageSelected,
     clearPagerLatch,
