@@ -22,6 +22,8 @@ import settingState from '@/store/setting/state'
 // 【第 68 轮·修正】重取输出（系统把被压制的声音还给我们）那一支改走 fadeInFromCurrentLevel：
 // 直接在当前音量上斜坡，不再「预约 + 压 0」——后者会留下 1.5s 硬静音 + 2s 弱声爬升的听感波动
 import { armVolumeFadeIn, fadeInFromCurrentLevel, isVolumeFadeActive, syncVolumeFadeState } from './volumeFade'
+import { getPlaybackEngineState } from './utils'
+import { emitExternalPlayerPlaying } from './engine'
 
 let isInitialized = false
 let shouldResumeAfterDuck = false
@@ -122,6 +124,61 @@ const clearResumeTimer = () => {
   }
 }
 
+// 【第 304 轮】回前台 / 续播后「引擎已在播、JS 没被激活」的一次性对账：
+// 长时间被其它音视频抢占后，引擎可能已在原生侧自己恢复出声（或恢复时引擎已在播、不再发
+// playing 事件），JS 仍停在暂停态 → 进度时钟 / 歌词 ticker / 逐字高亮 / 音频可视化都没激活。
+// 查一次引擎真实状态，在播就补发一条 playing 走完整激活链；非在播只补查有限两拍。
+// 不常驻、不轮询：没有待对账时零开销。
+const ENGINE_RECONCILE_RETRY_MS = 1200
+const ENGINE_RECONCILE_MAX_RETRIES = 2
+const ENGINE_RECONCILE_AFTER_PLAY_MS = 600
+let engineReconcileTimer: ReturnType<typeof setTimeout> | null = null
+let engineReconcileSeq = 0
+let lastPlayEventAt = 0
+
+const clearEngineReconcileTimer = () => {
+  if (engineReconcileTimer != null) {
+    clearTimeout(engineReconcileTimer)
+    engineReconcileTimer = null
+  }
+}
+
+const canReconcilePlayback = (expectPlayAt: number, seq: number) => {
+  if (seq != engineReconcileSeq) return false
+  if (global.lx.isPlayedStop || isManualPause() || !playerState.musicInfo.id) return false
+  if (AppState.currentState != 'active') return false
+  if (lastPlayEventAt >= expectPlayAt) return false
+  return true
+}
+
+const reconcileEnginePlayback = (expectPlayAt: number, seq: number, attempt = 0) => {
+  if (!canReconcilePlayback(expectPlayAt, seq)) return
+  void getPlaybackEngineState().then((state) => {
+    if (!canReconcilePlayback(expectPlayAt, seq)) return
+    if (state == 'playing') {
+      emitExternalPlayerPlaying()
+      return
+    }
+    if ((state == 'buffering' || state == 'loading' || state == 'paused') && attempt < ENGINE_RECONCILE_MAX_RETRIES) {
+      clearEngineReconcileTimer()
+      engineReconcileTimer = setTimeout(() => {
+        engineReconcileTimer = null
+        reconcileEnginePlayback(expectPlayAt, seq, attempt + 1)
+      }, ENGINE_RECONCILE_RETRY_MS)
+    }
+  }).catch(() => {})
+}
+
+const scheduleEngineReconcile = (expectPlayAt: number, delay: number) => {
+  clearEngineReconcileTimer()
+  const seq = engineReconcileSeq
+  if (!canReconcilePlayback(expectPlayAt, seq)) return
+  engineReconcileTimer = setTimeout(() => {
+    engineReconcileTimer = null
+    reconcileEnginePlayback(expectPlayAt, seq)
+  }, delay)
+}
+
 // 【第 20 轮·遥控命令单一通路（2026-10-03）】导出给遥控命令漏斗调用（第 49 轮起是本文件的
 // dispatchRemoteCommand；在此之前是 remoteCommand.ts）：
 // 用户手动播放/暂停（锁屏 / 控制中心 / 车机方向盘）后必须现场作废「被抢占自动续播」
@@ -130,6 +187,9 @@ const clearResumeTimer = () => {
 export const cancelResumePending = () => {
   shouldResumeAfterDuck = false
   resumeRetryCount = 0
+  // 用户动作 / 状态明确：在途的引擎对账一并作废
+  engineReconcileSeq++
+  clearEngineReconcileTimer()
   // 【第 33 轮第 4 条】「不放停」重取阶梯同样属于「待恢复」意图：用户任何明确动作
   //（播放、手动暂停、切歌、停止、遥控、自然播完）都会走到这里，一并撤销。
   clearMixReclaimTimer()
@@ -252,11 +312,22 @@ const scheduleAutoResume = () => {
   if (!shouldResumeAfterDuck) return
   shouldResumeAfterDuck = false
   resumeRetryCount = 0
+  // 只清续播意图、不作废引擎对账（cancelResumePending 会连对账一起撤掉，这里刚布完不能撤）
+  const clearResumeIntentOnly = () => {
+    shouldResumeAfterDuck = false
+    resumeRetryCount = 0
+    clearResumeTimer()
+    clearMixReclaimTimer()
+    clearInterruptionPauseTimer()
+  }
   const attempt = () => {
     if (global.lx.isPlayedStop) return cancelResumePending()
-    if (playerState.isPlay) return cancelResumePending()
+    if (playerState.isPlay) return clearResumeIntentOnly()
+    const expectPlayAt = Date.now()
     play()
-    if (resumeRetryCount >= RESUME_RETRY_DELAYS.length) return cancelResumePending()
+    // 引擎若已在播不会再发 playing：补一次有界对账，把没跑到的激活链补上
+    scheduleEngineReconcile(expectPlayAt, ENGINE_RECONCILE_AFTER_PLAY_MS)
+    if (resumeRetryCount >= RESUME_RETRY_DELAYS.length) return clearResumeIntentOnly()
     const delay = RESUME_RETRY_DELAYS[resumeRetryCount++]
     resumeTimer = setTimeout(() => {
       resumeTimer = null
@@ -596,6 +667,7 @@ export default () => {
     // 回到前台且已暂停：仅在开启「返回软件时自动播放」且暂停确由系统中断/其它音频抢占造成时自动续播
     //（shouldResumeAfterDuck 只在被系统打断或退后台预置时置位，用户手动暂停/切歌/自然结束都会先清除标记）
     if (wasBgPlaying && shouldResumeAfterDuck && settingState.setting['player.autoPlayOnReturn']) scheduleAutoResume()
+    else if (playerState.musicInfo.id && !isManualPause()) scheduleEngineReconcile(Date.now(), 0)
   })
   // 一旦进入播放(任意途径触发)，清除待续播标记，避免后续重复自动播放
   global.app_event.on('play', () => {
@@ -605,6 +677,7 @@ export default () => {
     // 【第 22 轮】播放真正开始（用户重新按播放 / 点歌 / 切歌）：抬起「手动暂停」闸门，
     // 之后的抢占-恢复流程照旧。这是闸门唯一的复位口（见 core/player/manualPause.ts）。
     clearManualPause()
+    lastPlayEventAt = Date.now()
   })
   // 【第 21 轮·优化 1】显式停止：作废待续播标记并停表（用户明确不要放了，不能自动拉起）
   global.app_event.on('stop', () => {

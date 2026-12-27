@@ -29,6 +29,16 @@ export const onUnifiedPlayerEvent = (listener: (event: UnifiedPlayerEvent) => vo
   return bus.on(listener)
 }
 
+// 【第 304 轮】外部已确认引擎在播（回前台对账）时补发一条 playing：复用 controller 的整条激活链
+export const emitExternalPlayerPlaying = () => {
+  initUnifiedPlayerEngine()
+  bus.emit({
+    type: 'state',
+    driver: Platform.OS == 'ios' && isNativeFlacActive() ? 'nativeFlac' : 'trackPlayer',
+    state: 'playing',
+  })
+}
+
 export const getUnifiedPlaybackState = async(): Promise<UnifiedPlaybackState> => {
   initUnifiedPlayerEngine()
   if (Platform.OS == 'ios' && isNativeFlacActive()) {
