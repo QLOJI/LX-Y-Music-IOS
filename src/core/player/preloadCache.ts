@@ -114,7 +114,11 @@ export const getPreloadedMusicUrl = async(
   quality?: LX.Quality | null,
 ): Promise<{ url: string, quality: LX.Quality | null } | null> => {
   const hit = await findUsablePreloadedUrl(musicInfo, quality)
-  if (hit) return hit
+  if (hit) {
+    // 【第 308 轮】起播命中整曲预加载缓存：直接播本地文件（可据此核对「下首歌是否用了缓存」）
+    console.log('preload audio cache hit', musicInfo?.id ?? '')
+    return hit
+  }
   // 【第 307 轮】上一轮最后 10 秒开始的整曲预下载可能还没收尾（下载耗时超过剩余播放时间）：
   // 快下完了就等它一下，用本地文件起播；差得远就取消在途下载走远程流。
   const cur = inflight
@@ -137,7 +141,10 @@ export const getPreloadedMusicUrl = async(
     new Promise<void>((resolve) => setTimeout(resolve, remainingMs + WAIT_INFLIGHT_GRACE_MS)),
   ])
   const waited = await findUsablePreloadedUrl(musicInfo, quality)
-  if (waited) return waited
+  if (waited) {
+    console.log('preload audio cache hit (waited)', musicInfo?.id ?? '')
+    return waited
+  }
   // 等不到（超时）：作废仍在途的那份，别跟远程流抢带宽
   if (inflight === cur) cancelPreloadAudio()
   return null
