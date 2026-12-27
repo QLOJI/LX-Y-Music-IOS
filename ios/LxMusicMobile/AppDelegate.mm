@@ -49,6 +49,8 @@ extern "C" void LXGlassNotifyContentChanged(void);
 #include "LXSharedIRConvolutionKernel.hpp"
 // 【第 310 轮】整曲预加载的本机只读流式服务（LXPreloadServer）用的 POSIX socket / 文件 API
 #include <sys/socket.h>
+#include <sys/types.h>
+#include <stdint.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <sys/stat.h>
