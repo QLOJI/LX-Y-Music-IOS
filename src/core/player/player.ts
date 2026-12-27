@@ -527,6 +527,7 @@ const handlePlay = async() => {
  * @param id 歌曲id
  */
 export const playListById = async(listId: string, id: string) => {
+  pendingAutoNext = false
   const prevListId = playerState.playInfo.playerListId
   setPlayListId(listId)
   // 【第 69 轮第 5 条】手动点歌 = 刷新随机规则（用户原话：「手动点击播放时刷新列表随机规则」）：
@@ -546,6 +547,7 @@ export const playListById = async(listId: string, id: string) => {
  * @param index 播放的歌曲位置
  */
 export const playList = async(listId: string, index: number) => {
+  pendingAutoNext = false
   const prevListId = playerState.playInfo.playerListId
   setPlayListId(listId)
   // 【第 69 轮第 5 条】手动点歌 = 刷新随机规则（同 playListById）
@@ -796,6 +798,16 @@ export const getNextPlayMusicInfo = async(): Promise<LX.Player.PlayMusicInfo | n
   }
 }
 
+// 【第 310 轮】自然连续播放标记：自动切歌（播完自动下一首 / 错误自动跳过）走 playNext(true)，
+// 切歌事件（init/player/preloadNextMusic.ts）据此区分「自然连续播放（保留预加载缓存）」
+// 与「手动切歌（清预加载缓存）」；手动点歌 / 上一曲入口会先清掉残留标记。
+let pendingAutoNext = false
+export const consumeAutoNextPending = () => {
+  const pending = pendingAutoNext
+  pendingAutoNext = false
+  return pending
+}
+
 const handlePlayNext = async(playMusicInfo: LX.Player.PlayMusicInfo) => {
   setPlayMusicInfo(playMusicInfo.listId, playMusicInfo.musicInfo, playMusicInfo.isTempPlay)
   await handlePlay()
@@ -806,6 +818,7 @@ const handlePlayNext = async(playMusicInfo: LX.Player.PlayMusicInfo) => {
  * @returns
  */
 export const playNext = async(isAutoToggle = false): Promise<void> => {
+  pendingAutoNext = isAutoToggle
   if (!isAutoToggle) markTimeoutExitInteraction()
   if (playerState.tempPlayList.length) { // 如果稍后播放列表存在歌曲则直接播放改列表的歌曲
     const playMusicInfo = playerState.tempPlayList[0]
@@ -919,6 +932,7 @@ export const playNext = async(isAutoToggle = false): Promise<void> => {
  * 上一曲
  */
 export const playPrev = async(isAutoToggle = false): Promise<void> => {
+  pendingAutoNext = false
   if (!isAutoToggle) markTimeoutExitInteraction()
   const playMusicInfo = playerState.playMusicInfo
   if (playMusicInfo.musicInfo == null) return handleToggleStop()

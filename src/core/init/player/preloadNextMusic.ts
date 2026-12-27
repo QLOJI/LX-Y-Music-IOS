@@ -1,8 +1,8 @@
 import { getLyricInfo, getMusicUrlInfo } from '@/core/music'
 import { removeMusicUrlAll } from '@/core/music/utils'
-import { getNextPlayMusicInfo, resetRandomNextMusicInfo } from '@/core/player/player'
+import { consumeAutoNextPending, getNextPlayMusicInfo, resetRandomNextMusicInfo } from '@/core/player/player'
 import { startPreload } from '@/core/player/preload'
-import { cancelPreloadAudio, cancelPreloadAudioExcept, preloadNextMusicAudio } from '@/core/player/preloadCache'
+import { cancelPreloadAudio, cancelPreloadAudioExcept, clearPreloadedMusicCache, preloadNextMusicAudio } from '@/core/player/preloadCache'
 import { checkUrl } from '@/utils/request'
 import playerState from '@/store/player/state'
 import { isCached } from '@/plugins/player/utils'
@@ -136,9 +136,15 @@ export default () => {
 
   const handleSetPlayInfo = () => {
     resetPreloadInfo()
-    // 【第 307 轮】切歌：在途整曲预下载的目标就是新歌时保留（起播取链会按剩余量等它或取消），
-    // 不是新歌（手动跳去别的歌）才取消并清半成品
-    cancelPreloadAudioExcept(playerState.musicInfo.id)
+    if (consumeAutoNextPending()) {
+      // 【第 310 轮】自然连续播放（播完自动下一首）：在途整曲预下载的目标就是新歌时保留
+      // （起播取链经本机流边播边缓存 / 原生缺失时按剩余量等），不是新歌才取消并清半成品
+      cancelPreloadAudioExcept(playerState.musicInfo.id)
+    } else {
+      // 【第 310 轮】手动切歌：预加载策略只支持自然连续播放，整首预加载缓存全部清除
+      // （取消在途 + 清内存表 + 删文件），切过去的新歌按原路径重新取链/缓冲
+      void clearPreloadedMusicCache()
+    }
   }
 
   const handleConfigUpdated: typeof global.state_event.configUpdated = (keys, _settings) => {
