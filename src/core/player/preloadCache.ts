@@ -10,7 +10,7 @@ import { preloadLog } from '@/utils/preloadLog'
 const PRELOAD_CACHE_SUBDIR = 'preload_music'
 const MAX_PRELOAD_ENTRIES = 2
 // 【第 307 轮】起播瞬间上一轮在途的整曲预下载还没收尾时：估算剩余下载时间不超过它（2s）
-// 就等它下完再用本地文件起播；差得远就取消在途下载、直接走远程流（避免双份带宽拖慢起播）。
+// 就等它下完再用本地文件起播；【第 309 轮】差得远也不取消/不清缓存——边播放边继续下完。
 const WAIT_INFLIGHT_MAX_MS = 2000
 const WAIT_INFLIGHT_GRACE_MS = 1500
 const WAIT_INFLIGHT_UNKNOWN_MS = 1000
@@ -120,7 +120,9 @@ export const getPreloadedMusicUrl = async(
     return hit
   }
   // 【第 307 轮】上一轮最后 10 秒开始的整曲预下载可能还没收尾（下载耗时超过剩余播放时间）：
-  // 快下完了就等它一下，用本地文件起播；差得远就取消在途下载走远程流。
+  // 快下完了就等它一下，用本地文件起播。
+  // 【第 309 轮】没下完也不取消/不清缓存：边播放（远程流）边让在途下载沿用已下载的进度
+  // 继续下完，落地后照常存条目（回放/下次直接命中）。
   const cur = inflight
   if (!cur) return null
   const id = musicInfo?.id
@@ -132,7 +134,7 @@ export const getPreloadedMusicUrl = async(
     ? Math.max(0, (cur.contentLength - cur.bytesWritten) / (cur.bytesWritten / elapsed))
     : WAIT_INFLIGHT_UNKNOWN_MS
   if (remainingMs > WAIT_INFLIGHT_MAX_MS) {
-    if (inflight === cur) cancelPreloadAudio()
+    console.log('preload audio cache continue in background', id, `~${Math.round(remainingMs)}ms left`)
     return null
   }
   preloadLog.info(`Audio cache wait at play: ~${Math.round(remainingMs)}ms left`)
@@ -145,8 +147,8 @@ export const getPreloadedMusicUrl = async(
     console.log('preload audio cache hit (waited)', musicInfo?.id ?? '')
     return waited
   }
-  // 等不到（超时）：作废仍在途的那份，别跟远程流抢带宽
-  if (inflight === cur) cancelPreloadAudio()
+  // 等不到（超时）：不取消在途下载，让它继续下完（边播放边缓存），本次先走远程流
+  console.log('preload audio cache wait timeout, continue in background', id)
   return null
 }
 
