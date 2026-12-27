@@ -117,6 +117,14 @@ const preloadNextMusicLyric = async() => {
   }
 }
 
+/** 【第 306 轮】清除缓存按钮：清完缓存后重置预加载态，当前歌仍在最后 10 秒时下一拍会重新取链并重新缓存下一首 */
+export const resetPreloadNextMusic = () => {
+  resetPreloadInfo()
+  cancelPreloadAudio()
+  lyricPrefetchInfo.musicId = ''
+  lyricPrefetchInfo.loading = false
+}
+
 export default () => {
   const setProgress = (time: number) => {
     if (!playerState.musicInfo.id) return

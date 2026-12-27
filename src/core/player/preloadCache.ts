@@ -1,4 +1,4 @@
-import { downloadFile, existsFile, mkdir, stat, stopDownload, temporaryDirectoryPath, unlink } from '@/utils/fs'
+import { downloadFile, existsFile, mkdir, readDir, stat, stopDownload, temporaryDirectoryPath, unlink } from '@/utils/fs'
 import { toMD5 } from '@/utils/tools'
 import settingState from '@/store/setting/state'
 import { preloadLog } from '@/utils/preloadLog'
@@ -87,6 +87,21 @@ export const removePreloadedMusic = async(musicInfo: { id?: string | null }) => 
   if (!entry) return
   removeEntry(entry)
   await unlink(entry.path).catch(() => {})
+}
+
+/** 【第 306 轮】清除缓存按钮：作废全部整曲预加载缓存（取消在途下载 + 清空内存表 + 删掉目录里全部文件） */
+export const clearPreloadedMusicCache = async() => {
+  cancelPreloadAudio()
+  for (const entry of entries.values()) {
+    void unlink(entry.path).catch(() => {})
+  }
+  entries.clear()
+  aliasToPrimary.clear()
+  const list = await readDir(getCacheDir()).catch(() => [])
+  for (const item of list) {
+    if (item.isDirectory) continue
+    await unlink(item.path).catch(() => {})
+  }
 }
 
 const storeEntry = (musicInfo: LX.Music.MusicInfo, data: { path: string, url: string, quality: LX.Quality | null }) => {
