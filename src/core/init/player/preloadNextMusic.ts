@@ -2,7 +2,8 @@ import { getLyricInfo, getMusicUrlInfo } from '@/core/music'
 import { removeMusicUrlAll } from '@/core/music/utils'
 import { consumeAutoNextPending, getNextPlayMusicInfo, resetRandomNextMusicInfo } from '@/core/player/player'
 import { startPreload } from '@/core/player/preload'
-import { cancelPreloadAudio, cancelPreloadAudioExcept, clearPreloadedMusicCache, preloadNextMusicAudio } from '@/core/player/preloadCache'
+import { cancelPreloadAudio, cancelPreloadAudioExcept, clearPreloadedMusicCache, hasPreloadedTarget, preloadNextMusicAudio } from '@/core/player/preloadCache'
+import { preloadLog } from '@/utils/preloadLog'
 import { checkUrl } from '@/utils/request'
 import playerState from '@/store/player/state'
 import { getPositionStamped, isCached } from '@/plugins/player/utils'
@@ -174,13 +175,16 @@ export default () => {
   const handleSetPlayInfo = () => {
     stopAndroidBgPreloadTimer()
     resetPreloadInfo()
-    if (consumeAutoNextPending()) {
-      // 【第 310 轮】自然连续播放（播完自动下一首）：在途整曲预下载的目标就是新歌时保留
-      // （起播取链经本机流边播边缓存 / 原生缺失时按剩余量等），不是新歌才取消并清半成品
+    const autoNext = consumeAutoNextPending()
+    // 【第 313 轮】自然切歌判定加一道兜底：auto 标记没置上（异常结束链路 / 事件时序）时，
+    // 只要切过去的新歌正是预加载的目标（整曲缓存已落地或在途整曲下载在册）仍按自然连续处理——
+    // 否则会误走「手动切歌清整首缓存」分支把刚缓存好的下一首当场删掉，表现为预加载白做、
+    // 下首仍重新缓冲/重下。手动切到别的歌（不是预加载目标）照旧清空整首缓存。
+    if (autoNext || hasPreloadedTarget({ id: playerState.musicInfo.id })) {
+      preloadLog.info(`preload switch: keep target (${autoNext ? 'auto' : 'target-match'})`)
       cancelPreloadAudioExcept(playerState.musicInfo.id)
     } else {
-      // 【第 310 轮】手动切歌：预加载策略只支持自然连续播放，整首预加载缓存全部清除
-      // （取消在途 + 清内存表 + 删文件），切过去的新歌按原路径重新取链/缓冲
+      preloadLog.info('preload switch: manual, clear cache')
       void clearPreloadedMusicCache()
     }
   }

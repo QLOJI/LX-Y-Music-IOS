@@ -81,6 +81,11 @@ const findDownload = (musicInfo: { id?: string | null }): InflightDownload | nul
   return null
 }
 
+/** 【第 313 轮】切歌判定用：这首歌是否正是预加载的目标（整曲缓存已落地或在途整曲下载在册） */
+export const hasPreloadedTarget = (musicInfo: { id?: string | null }) => {
+  return !!(findEntry(musicInfo) || findDownload(musicInfo))
+}
+
 const removeEntry = (entry: PreloadedEntry) => {
   entries.delete(entry.primaryId)
   for (const [alias, primary] of aliasToPrimary) {
@@ -125,6 +130,7 @@ const cancelDownload = (dl: InflightDownload) => {
   if (!downloads.has(dl)) return
   downloads.delete(dl)
   dl.cancelled = true
+  preloadLog.info(`Audio cache cancel: ${dl.musicId}`)
   seqCounter++
   dl.resolveDone()
   if (dl.native) {
@@ -167,6 +173,7 @@ const findUsablePreloadedUrl = async(
   if (!(await fileIsUsable(entry.path).catch(() => false))) {
     removeEntry(entry)
     cancelPreloadDownload(entry.token)
+    preloadLog.warn(`Audio cache entry unusable, removed: ${entry.primaryId}`)
     return null
   }
   return { url: entry.path, quality: entry.quality }
@@ -181,18 +188,26 @@ export const getPreloadedMusicUrl = async(
   if (hit) {
     // 【第 308 轮】起播命中整曲预加载缓存：直接播本地文件（可据此核对「下首歌是否用了缓存」）
     console.log('preload audio cache hit', musicInfo?.id ?? '')
+    preloadLog.info(`Audio cache hit (local file): ${musicInfo?.id ?? ''}`)
     return hit
   }
   // 【第 307 轮】上一轮最后 10 秒开始的整曲预下载可能还没收尾（下载耗时超过剩余播放时间）
   const dl = findDownload(musicInfo)
-  if (!dl || dl.cancelled) return null
-  if (quality != null && quality !== dl.quality) return null
+  if (!dl || dl.cancelled) {
+    preloadLog.info(`Audio cache miss: ${musicInfo?.id ?? ''}`)
+    return null
+  }
+  if (quality != null && quality !== dl.quality) {
+    preloadLog.info(`Audio cache miss (quality mismatch ${quality} != ${dl.quality}): ${musicInfo?.id ?? ''}`)
+    return null
+  }
   // 【第 310 轮】还没下完：把「已下载的前缀 + 正在增长的文件」通过本机只读流地址交给播放器，
   // 已缓存的部分直接复用（不重新下载开头），播放器边播、下载边续完，缓冲进度条 = 下载进度
   if (dl.native) {
     const serverUrl = await getPreloadServerUrl(dl.token, getAudioExt(dl.url, dl.quality))
     if (serverUrl) {
       console.log('preload audio cache stream', musicInfo?.id ?? '', `~${Math.round(dl.bytesWritten / 1024)}KB/${dl.contentLength > 0 ? Math.round(dl.contentLength / 1024) + 'KB' : 'auto'}`)
+      preloadLog.info(`Audio cache stream (local server): ${musicInfo?.id ?? ''}`)
       return { url: serverUrl, quality: dl.quality }
     }
   }
@@ -239,6 +254,7 @@ export const removePreloadedMusic = async(musicInfo: { id?: string | null }) => 
 export const clearPreloadedMusicCache = async() => {
   cancelPreloadAudio()
   cancelAllPreloadDownloads()
+  preloadLog.info('Audio cache cleared (all)')
   for (const entry of entries.values()) {
     void unlink(entry.path).catch(() => {})
   }
