@@ -47,6 +47,16 @@ extern "C" void LXGlassNotifyContentChanged(void);
 #include <utility>
 #include <vector>
 #include "LXSharedIRConvolutionKernel.hpp"
+// 【第 310 轮】整曲预加载的本机只读流式服务（LXPreloadServer）用的 POSIX socket / 文件 API
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <string.h>
+#include <stdio.h>
 
 #if __has_include(<FLAC/stream_decoder.h>)
 #import <FLAC/stream_decoder.h>
@@ -7734,6 +7744,528 @@ RCT_REMAP_METHOD(enforceCacheLimit, enforceCacheLimitWithLimitBytes:(nonnull NSN
     }
     resolve(@(freed));
   });
+}
+
+@end
+
+// 【第 310 轮】整首预加载缓存：原生渐进下载 + 本机只读流式服务。
+// 最后 10 秒预取下一首并整曲下载到 Caches/preload_music/<token>.<ext>（NSURLSessionDataTask
+// 边下边写盘——RNFS 的 downloadTask 是下完才落盘，读不到半截文件）；
+// 下一首起播时若还没下完，把「已下载前缀 + 正在增长的文件」经 127.0.0.1:<随机端口> 的
+// 只读 HTTP（支持 Range）交给播放器（AVPlayer / 原生 FLAC 流都按普通 http 流读取）：
+// 已缓存的部分直接复用、不再从远程重下开头，边播边下，缓冲进度条 = 已下载进度；
+// 手动切歌 / 清缓存调 cancel / cancelAll 取消下载并让等待中的连接退出。
+@interface LXPreloadServerEntry : NSObject
+@property (nonatomic, copy) NSString *token;
+@property (nonatomic, copy) NSString *path;
+@property (nonatomic, copy) NSString *mimeType;
+@property (nonatomic, strong) NSCondition *condition;
+@property (nonatomic, strong) NSFileHandle *fileHandle;
+@property (nonatomic, strong) NSURLSessionDataTask *task;
+@property (atomic, assign) long long contentLength;
+@property (atomic, assign) long long bytesWritten;
+@property (atomic, assign) NSInteger statusCode;
+@property (atomic, assign) BOOL finished;
+@property (atomic, assign) BOOL cancelled;
+@end
+
+@implementation LXPreloadServerEntry
+- (instancetype)init {
+  if ((self = [super init])) {
+    _condition = [[NSCondition alloc] init];
+    _contentLength = -1;
+  }
+  return self;
+}
+@end
+
+static NSString *LXPreloadMimeType(NSString *ext) {
+  NSString *lower = ext.lowercaseString;
+  if ([lower isEqualToString:@"mp3"]) return @"audio/mpeg";
+  if ([lower isEqualToString:@"flac"]) return @"audio/flac";
+  if ([lower isEqualToString:@"m4a"] || [lower isEqualToString:@"m4b"]) return @"audio/mp4";
+  if ([lower isEqualToString:@"aac"]) return @"audio/aac";
+  if ([lower isEqualToString:@"ogg"] || [lower isEqualToString:@"opus"]) return @"audio/ogg";
+  if ([lower isEqualToString:@"wav"]) return @"audio/wav";
+  if ([lower isEqualToString:@"ape"]) return @"audio/x-ape";
+  if ([lower isEqualToString:@"wma"]) return @"audio/x-ms-wma";
+  return @"application/octet-stream";
+}
+
+static BOOL LXPreloadSendAll(int fd, const void *buf, size_t len) {
+  const uint8_t *ptr = (const uint8_t *)buf;
+  size_t sent = 0;
+  while (sent < len) {
+    ssize_t n = send(fd, ptr + sent, len - sent, 0);
+    if (n <= 0) {
+      if (n < 0 && errno == EINTR) continue;
+      return NO;
+    }
+    sent += (size_t)n;
+  }
+  return YES;
+}
+
+@interface LXPreloadServer : NSObject<NSURLSessionDataDelegate>
+@property (nonatomic, strong) NSMutableDictionary<NSString *, LXPreloadServerEntry *> *entries;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSString *> *taskTokens;
+@property (nonatomic, strong) NSLock *lock;
+@property (nonatomic, strong) NSURLSession *session;
+@property (nonatomic, assign) int listenFd;
+@property (nonatomic, assign) int port;
+@property (nonatomic, copy) void (^eventHandler)(NSString *token, NSString *type, NSInteger statusCode, long long bytesWritten, NSString *message);
++ (instancetype)shared;
+- (int)ensureServer;
+- (LXPreloadServerEntry *)entryForToken:(NSString *)token;
+- (void)startDownload:(NSString *)token url:(NSString *)url path:(NSString *)path ext:(NSString *)ext;
+- (void)cancelToken:(NSString *)token;
+- (void)cancelAll;
+@end
+
+@interface LXPreloadServer ()
+- (void)acceptLoop:(int)listenFd;
+- (void)handleClient:(int)clientFd;
+- (NSString *)tokenForTask:(NSURLSessionTask *)task;
+- (void)finishEntry:(LXPreloadServerEntry *)entry ok:(BOOL)ok statusCode:(NSInteger)statusCode message:(NSString *)message;
+- (void)emitEvent:(NSString *)token type:(NSString *)type statusCode:(NSInteger)statusCode bytesWritten:(long long)bytesWritten message:(NSString *)message;
+@end
+
+@implementation LXPreloadServer
+
++ (instancetype)shared {
+  static LXPreloadServer *shared = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    shared = [[LXPreloadServer alloc] init];
+  });
+  return shared;
+}
+
+- (instancetype)init {
+  if ((self = [super init])) {
+    _entries = [NSMutableDictionary dictionary];
+    _taskTokens = [NSMutableDictionary dictionary];
+    _lock = [[NSLock alloc] init];
+    _listenFd = -1;
+    _port = 0;
+  }
+  return self;
+}
+
+- (int)ensureServer {
+  @synchronized (self) {
+    if (self.listenFd >= 0) return self.port;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return 0;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = 0;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) { close(fd); return 0; }
+    if (listen(fd, 16) != 0) { close(fd); return 0; }
+    socklen_t addrLen = sizeof(addr);
+    if (getsockname(fd, (struct sockaddr *)&addr, &addrLen) != 0) { close(fd); return 0; }
+    self.listenFd = fd;
+    self.port = (int)ntohs(addr.sin_port);
+    __weak LXPreloadServer *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+      [weakSelf acceptLoop:fd];
+    });
+    return self.port;
+  }
+}
+
+- (void)acceptLoop:(int)listenFd {
+  while (self.listenFd == listenFd) {
+    struct sockaddr_in clientAddr;
+    socklen_t clientLen = sizeof(clientAddr);
+    int clientFd = accept(listenFd, (struct sockaddr *)&clientAddr, &clientLen);
+    if (clientFd < 0) {
+      if (errno == EINTR) continue;
+      break;
+    }
+    int one = 1;
+    setsockopt(clientFd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+    __weak LXPreloadServer *weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+      [weakSelf handleClient:clientFd];
+    });
+  }
+}
+
+- (LXPreloadServerEntry *)entryForToken:(NSString *)token {
+  if (!token.length) return nil;
+  [self.lock lock];
+  LXPreloadServerEntry *entry = self.entries[token];
+  [self.lock unlock];
+  return entry;
+}
+
+- (NSString *)tokenForTask:(NSURLSessionTask *)task {
+  [self.lock lock];
+  NSString *token = self.taskTokens[@(task.taskIdentifier)];
+  [self.lock unlock];
+  return token;
+}
+
+- (void)handleClient:(int)clientFd {
+  NSMutableData *requestData = [NSMutableData data];
+  char buf[1024];
+  while (requestData.length < 16384) {
+    ssize_t n = recv(clientFd, buf, sizeof(buf), 0);
+    if (n <= 0) break;
+    [requestData appendBytes:buf length:(NSUInteger)n];
+    NSString *text = [[NSString alloc] initWithData:requestData encoding:NSISOLatin1StringEncoding];
+    if (text && [text rangeOfString:@"\r\n\r\n"].location != NSNotFound) break;
+  }
+  NSString *request = [[NSString alloc] initWithData:requestData encoding:NSISOLatin1StringEncoding];
+  if (request.length == 0) {
+    close(clientFd);
+    return;
+  }
+  NSArray<NSString *> *lines = [request componentsSeparatedByString:@"\r\n"];
+  NSArray<NSString *> *parts = [(lines.firstObject ?: @"") componentsSeparatedByString:@" "];
+  NSString *method = parts.count > 0 ? parts[0] : @"";
+  NSString *target = parts.count > 1 ? parts[1] : @"";
+  if (![method isEqualToString:@"GET"] && ![method isEqualToString:@"HEAD"]) {
+    const char *resp = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    LXPreloadSendAll(clientFd, resp, strlen(resp));
+    close(clientFd);
+    return;
+  }
+  NSString *prefix = @"/preload/";
+  NSString *token = nil;
+  if ([target hasPrefix:prefix]) {
+    NSString *rest = [target substringFromIndex:prefix.length];
+    NSRange queryRange = [rest rangeOfString:@"?"];
+    if (queryRange.location != NSNotFound) rest = [rest substringToIndex:queryRange.location];
+    NSRange dotRange = [rest rangeOfString:@"." options:NSBackwardsSearch];
+    token = dotRange.location != NSNotFound ? [rest substringToIndex:dotRange.location] : rest;
+  }
+  LXPreloadServerEntry *entry = [self entryForToken:token];
+  if (!entry) {
+    const char *resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    LXPreloadSendAll(clientFd, resp, strlen(resp));
+    close(clientFd);
+    return;
+  }
+  long long rangeStart = -1;
+  long long rangeEnd = -1;
+  BOOL hasRange = NO;
+  for (NSString *line in lines) {
+    if (![line.lowercaseString hasPrefix:@"range:"]) continue;
+    NSString *value = [[line substringFromIndex:6] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    if (![value.lowercaseString hasPrefix:@"bytes="]) break;
+    NSString *spec = [value substringFromIndex:6];
+    NSRange dashRange = [spec rangeOfString:@"-"];
+    if (dashRange.location == NSNotFound) break;
+    NSString *startStr = [spec substringToIndex:dashRange.location];
+    NSString *endStr = [spec substringFromIndex:dashRange.location + 1];
+    if (startStr.length) rangeStart = startStr.longLongValue;
+    if (endStr.length) rangeEnd = endStr.longLongValue;
+    if (rangeStart < 0) rangeStart = 0;
+    hasRange = YES;
+    break;
+  }
+  // 等下载响应头（contentLength）就绪：最多等 3s
+  [entry.condition lock];
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3.0];
+  while (entry.contentLength <= 0 && !entry.finished && !entry.cancelled && deadline.timeIntervalSinceNow > 0) {
+    [entry.condition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+  }
+  long long total = entry.contentLength;
+  BOOL cancelled = entry.cancelled;
+  [entry.condition unlock];
+  if (cancelled) {
+    close(clientFd);
+    return;
+  }
+  long long start = rangeStart > 0 ? rangeStart : 0;
+  long long end = -1;
+  if (total > 0) {
+    end = total - 1;
+    if (rangeEnd >= 0 && rangeEnd < end) end = rangeEnd;
+  } else if (rangeEnd >= 0) {
+    end = rangeEnd;
+  }
+  if (total > 0 && start >= total) {
+    char resp[256];
+    snprintf(resp, sizeof(resp), "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */%lld\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", total);
+    LXPreloadSendAll(clientFd, resp, strlen(resp));
+    close(clientFd);
+    return;
+  }
+  NSString *mime = entry.mimeType.length ? entry.mimeType : @"application/octet-stream";
+  NSMutableString *header = [NSMutableString string];
+  if (total > 0) {
+    long long contentLength = end >= start ? (end - start + 1) : 0;
+    if (hasRange) {
+      [header appendFormat:@"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes %lld-%lld/%lld\r\n", start, end, total];
+    } else {
+      [header appendString:@"HTTP/1.1 200 OK\r\n"];
+    }
+    [header appendFormat:@"Content-Type: %@\r\nAccept-Ranges: bytes\r\nContent-Length: %lld\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", mime, contentLength];
+  } else {
+    [header appendFormat:@"HTTP/1.1 200 OK\r\nContent-Type: %@\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", mime];
+  }
+  NSData *headerData = [header dataUsingEncoding:NSISOLatin1StringEncoding];
+  if (!LXPreloadSendAll(clientFd, headerData.bytes, headerData.length) || [method isEqualToString:@"HEAD"]) {
+    close(clientFd);
+    return;
+  }
+  long long toSend = -1;
+  if (total > 0) toSend = end >= start ? (end - start + 1) : 0;
+  long long sent = 0;
+  int fileFd = -1;
+  BOOL failed = NO;
+  while (!failed && !entry.cancelled) {
+    if (fileFd < 0 && entry.path.length) fileFd = open(entry.path.fileSystemRepresentation, O_RDONLY);
+    long long available = 0;
+    if (fileFd >= 0) {
+      struct stat st;
+      if (fstat(fileFd, &st) == 0) available = (long long)st.st_size;
+    }
+    while (available > start + sent && (toSend < 0 || sent < toSend)) {
+      long long want = available - (start + sent);
+      if (want > 32 * 1024) want = 32 * 1024;
+      if (toSend >= 0 && sent + want > toSend) want = toSend - sent;
+      uint8_t chunk[32 * 1024];
+      ssize_t r = pread(fileFd, chunk, (size_t)want, (off_t)(start + sent));
+      if (r <= 0) break;
+      if (!LXPreloadSendAll(clientFd, chunk, (size_t)r)) { failed = YES; break; }
+      sent += r;
+    }
+    if (failed) break;
+    if (toSend >= 0 && sent >= toSend) break;
+    if (entry.finished) {
+      if (fileFd < 0) break;
+      struct stat st;
+      if (fstat(fileFd, &st) != 0 || start + sent >= (long long)st.st_size) break;
+    }
+    [entry.condition lock];
+    if (!entry.cancelled && !entry.finished) {
+      [entry.condition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.15]];
+    }
+    [entry.condition unlock];
+  }
+  if (fileFd >= 0) close(fileFd);
+  close(clientFd);
+}
+
+- (void)startDownload:(NSString *)token url:(NSString *)url path:(NSString *)path ext:(NSString *)ext {
+  if (!token.length || !url.length || !path.length) return;
+  [self cancelToken:token];
+  LXPreloadServerEntry *entry = [[LXPreloadServerEntry alloc] init];
+  entry.token = token;
+  entry.path = path;
+  entry.mimeType = LXPreloadMimeType(ext);
+  NSURL *target = [NSURL URLWithString:url];
+  if (!target) {
+    [self emitEvent:token type:@"error" statusCode:0 bytesWritten:0 message:@"bad url"];
+    return;
+  }
+  [self.lock lock];
+  self.entries[token] = entry;
+  [self.lock unlock];
+  [[NSFileManager defaultManager] createFileAtPath:path contents:nil attributes:nil];
+  if (!self.session) {
+    NSURLSessionConfiguration *config = [NSURLSessionConfiguration defaultSessionConfiguration];
+    config.HTTPMaximumConnectionsPerHost = 4;
+    config.timeoutIntervalForRequest = 30;
+    self.session = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:nil];
+  }
+  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:target];
+  request.timeoutInterval = 30;
+  [request setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile" forHTTPHeaderField:@"User-Agent"];
+  NSURLSessionDataTask *task = [self.session dataTaskWithRequest:request];
+  entry.task = task;
+  [self.lock lock];
+  self.taskTokens[@(task.taskIdentifier)] = token;
+  [self.lock unlock];
+  [task resume];
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
+  NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+  NSString *token = [self tokenForTask:dataTask];
+  LXPreloadServerEntry *entry = [self entryForToken:token];
+  if (!entry || entry.cancelled) {
+    completionHandler(NSURLSessionResponseCancel);
+    return;
+  }
+  [entry.condition lock];
+  entry.statusCode = status;
+  if (response.expectedContentLength > 0) entry.contentLength = (long long)response.expectedContentLength;
+  [entry.condition broadcast];
+  [entry.condition unlock];
+  if (status < 200 || status >= 300) {
+    completionHandler(NSURLSessionResponseCancel);
+    [self finishEntry:entry ok:NO statusCode:status message:[NSString stringWithFormat:@"http %ld", (long)status]];
+    return;
+  }
+  entry.fileHandle = [NSFileHandle fileHandleForWritingAtPath:entry.path];
+  if (!entry.fileHandle) {
+    completionHandler(NSURLSessionResponseCancel);
+    [self finishEntry:entry ok:NO statusCode:status message:@"open file failed"];
+    return;
+  }
+  @try { [entry.fileHandle truncateFileAtOffset:0]; } @catch (NSException *e) { (void)e; }
+  completionHandler(NSURLSessionResponseAllow);
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveData:(NSData *)data {
+  NSString *token = [self tokenForTask:dataTask];
+  LXPreloadServerEntry *entry = [self entryForToken:token];
+  if (!entry || entry.cancelled || !entry.fileHandle) return;
+  @try {
+    [entry.fileHandle writeData:data];
+  } @catch (NSException *e) {
+    (void)e;
+    return;
+  }
+  [entry.condition lock];
+  entry.bytesWritten += (long long)data.length;
+  [entry.condition broadcast];
+  [entry.condition unlock];
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+  NSString *token = [self tokenForTask:task];
+  if (!token.length) return;
+  [self.lock lock];
+  [self.taskTokens removeObjectForKey:@(task.taskIdentifier)];
+  [self.lock unlock];
+  LXPreloadServerEntry *entry = [self entryForToken:token];
+  if (!entry) return;
+  [entry.fileHandle closeFile];
+  entry.fileHandle = nil;
+  if (entry.cancelled) return;
+  if (error) {
+    [self finishEntry:entry ok:NO statusCode:entry.statusCode message:error.localizedDescription ?: @"download error"];
+    return;
+  }
+  BOOL ok = entry.statusCode >= 200 && entry.statusCode < 300 && entry.bytesWritten > 0;
+  [self finishEntry:entry ok:ok statusCode:entry.statusCode message:ok ? @"" : @"empty or bad status"];
+}
+
+- (void)finishEntry:(LXPreloadServerEntry *)entry ok:(BOOL)ok statusCode:(NSInteger)statusCode message:(NSString *)message {
+  [entry.condition lock];
+  entry.finished = YES;
+  if (!ok) entry.cancelled = YES;
+  [entry.condition broadcast];
+  [entry.condition unlock];
+  if (!ok) {
+    [self.lock lock];
+    if (self.entries[entry.token] == entry) [self.entries removeObjectForKey:entry.token];
+    [self.lock unlock];
+  }
+  [self emitEvent:entry.token type:ok ? @"done" : @"error" statusCode:statusCode bytesWritten:entry.bytesWritten message:message ?: @""];
+}
+
+- (void)emitEvent:(NSString *)token type:(NSString *)type statusCode:(NSInteger)statusCode bytesWritten:(long long)bytesWritten message:(NSString *)message {
+  void (^handler)(NSString *, NSString *, NSInteger, long long, NSString *) = self.eventHandler;
+  if (!handler) return;
+  handler(token ?: @"", type ?: @"", statusCode, bytesWritten, message ?: @"");
+}
+
+- (void)cancelToken:(NSString *)token {
+  if (!token.length) return;
+  [self.lock lock];
+  LXPreloadServerEntry *entry = self.entries[token];
+  [self.entries removeObjectForKey:token];
+  if (entry && entry.task) [self.taskTokens removeObjectForKey:@(entry.task.taskIdentifier)];
+  [self.lock unlock];
+  if (!entry) return;
+  [entry.condition lock];
+  entry.cancelled = YES;
+  entry.finished = YES;
+  [entry.condition broadcast];
+  [entry.condition unlock];
+  [entry.task cancel];
+}
+
+- (void)cancelAll {
+  [self.lock lock];
+  NSArray<NSString *> *tokens = self.entries.allKeys;
+  [self.lock unlock];
+  for (NSString *token in tokens) {
+    [self cancelToken:token];
+  }
+}
+
+@end
+
+@interface LXPreloadServerModule : RCTEventEmitter<RCTBridgeModule>
+@property (nonatomic, assign) BOOL hasListeners;
+@end
+
+@implementation LXPreloadServerModule
+
+RCT_EXPORT_MODULE(LXPreloadServer);
+
++ (BOOL)requiresMainQueueSetup {
+  return NO;
+}
+
+- (instancetype)init {
+  if ((self = [super init])) {
+    __weak LXPreloadServerModule *weakSelf = self;
+    [LXPreloadServer shared].eventHandler = ^(NSString *token, NSString *type, NSInteger statusCode, long long bytesWritten, NSString *message) {
+      LXPreloadServerModule *module = weakSelf;
+      if (module == nil || !module.hasListeners) return;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [module sendEventWithName:@"LXPreloadDownload" body:@{
+          @"token": token ?: @"",
+          @"type": type ?: @"",
+          @"statusCode": @(statusCode),
+          @"bytesWritten": @(bytesWritten),
+          @"message": message ?: @"",
+        }];
+      });
+    };
+  }
+  return self;
+}
+
+- (NSArray<NSString *> *)supportedEvents {
+  return @[ @"LXPreloadDownload" ];
+}
+
+- (void)startObserving {
+  self.hasListeners = YES;
+}
+
+- (void)stopObserving {
+  self.hasListeners = NO;
+}
+
+RCT_EXPORT_METHOD(startDownload:(NSString *)token url:(NSString *)url path:(NSString *)path ext:(NSString *)ext) {
+  [[LXPreloadServer shared] startDownload:token url:url path:path ext:ext];
+}
+
+RCT_EXPORT_METHOD(cancel:(NSString *)token) {
+  [[LXPreloadServer shared] cancelToken:token];
+}
+
+RCT_EXPORT_METHOD(cancelAll) {
+  [[LXPreloadServer shared] cancelAll];
+}
+
+RCT_REMAP_METHOD(getUrl, getUrlWithToken:(NSString *)token ext:(NSString *)ext resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  LXPreloadServer *server = [LXPreloadServer shared];
+  if (!token.length || [server entryForToken:token] == nil) {
+    resolve(nil);
+    return;
+  }
+  int port = [server ensureServer];
+  if (port <= 0) {
+    resolve(nil);
+    return;
+  }
+  resolve([NSString stringWithFormat:@"http://127.0.0.1:%d/preload/%@.%@", port, token, ext.length ? ext : @"mp3"]);
 }
 
 @end
