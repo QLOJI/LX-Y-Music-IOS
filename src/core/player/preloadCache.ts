@@ -1,4 +1,4 @@
-import { downloadFile, existsFile, mkdir, readDir, stat, stopDownload, temporaryDirectoryPath, unlink } from '@/utils/fs'
+import { downloadFile, mkdir, readDir, stat, stopDownload, temporaryDirectoryPath, unlink } from '@/utils/fs'
 import { toMD5 } from '@/utils/tools'
 import settingState from '@/store/setting/state'
 import { preloadLog } from '@/utils/preloadLog'
@@ -9,6 +9,11 @@ import { preloadLog } from '@/utils/preloadLog'
 // 下载在原生下载线程里跑，不阻塞 JS、不碰当前播放；失败只清理自己，原取链/降级链照旧。
 const PRELOAD_CACHE_SUBDIR = 'preload_music'
 const MAX_PRELOAD_ENTRIES = 2
+// 【第 307 轮】起播瞬间上一轮在途的整曲预下载还没收尾时：估算剩余下载时间不超过它（2s）
+// 就等它下完再用本地文件起播；差得远就取消在途下载、直接走远程流（避免双份带宽拖慢起播）。
+const WAIT_INFLIGHT_MAX_MS = 2000
+const WAIT_INFLIGHT_GRACE_MS = 1500
+const WAIT_INFLIGHT_UNKNOWN_MS = 1000
 const isRemoteUrl = (url: string) => /^https?:\/\//i.test(url)
 const getCacheDir = () => `${temporaryDirectoryPath}/${PRELOAD_CACHE_SUBDIR}`
 
@@ -19,10 +24,24 @@ interface PreloadedEntry {
   quality: LX.Quality | null
 }
 
+interface InflightDownload {
+  musicId: string
+  aliasId: string | null
+  path: string
+  quality: LX.Quality | null
+  jobId: number | undefined
+  seq: number
+  startedAt: number
+  contentLength: number
+  bytesWritten: number
+  done: Promise<void>
+  resolveDone: () => void
+}
+
 const entries = new Map<string, PreloadedEntry>()
 // 源歌 id → 主条目 id（meta.toggleMusicInfo 的换源目标曲也能命中同一份缓存）
 const aliasToPrimary = new Map<string, string>()
-let inflight: { musicId: string, path: string, jobId: number | undefined, seq: number } | null = null
+let inflight: InflightDownload | null = null
 let seqCounter = 0
 
 const findEntry = (musicInfo: { id?: string | null }): PreloadedEntry | null => {
@@ -62,12 +81,20 @@ export const cancelPreloadAudio = () => {
   if (!cur) return
   inflight = null
   seqCounter++
+  cur.resolveDone()
   if (typeof cur.jobId == 'number') stopDownload(cur.jobId)
   void unlink(cur.path).catch(() => {})
 }
 
-/** 起播取链时用：命中（且文件仍在）返回本地路径与该次预加载的达成档 */
-export const getPreloadedMusicUrl = async(
+/** 【第 307 轮】切歌时：在途下载的目标就是切过去的新歌 → 保留它（起播取链按剩余量决定等它或取消） */
+export const cancelPreloadAudioExcept = (musicId?: string | null) => {
+  const cur = inflight
+  if (!cur || !musicId) return cancelPreloadAudio()
+  if (cur.musicId === musicId || cur.aliasId === musicId) return
+  cancelPreloadAudio()
+}
+
+const findUsablePreloadedUrl = async(
   musicInfo: { id?: string | null },
   quality?: LX.Quality | null,
 ): Promise<{ url: string, quality: LX.Quality | null } | null> => {
@@ -79,6 +106,41 @@ export const getPreloadedMusicUrl = async(
     return null
   }
   return { url: entry.path, quality: entry.quality }
+}
+
+/** 起播取链时用：命中（且文件仍在）返回本地路径与该次预加载的达成档 */
+export const getPreloadedMusicUrl = async(
+  musicInfo: { id?: string | null },
+  quality?: LX.Quality | null,
+): Promise<{ url: string, quality: LX.Quality | null } | null> => {
+  const hit = await findUsablePreloadedUrl(musicInfo, quality)
+  if (hit) return hit
+  // 【第 307 轮】上一轮最后 10 秒开始的整曲预下载可能还没收尾（下载耗时超过剩余播放时间）：
+  // 快下完了就等它一下，用本地文件起播；差得远就取消在途下载走远程流。
+  const cur = inflight
+  if (!cur) return null
+  const id = musicInfo?.id
+  if (!id || (cur.musicId !== id && cur.aliasId !== id)) return null
+  if (quality != null && quality !== cur.quality) return null
+  const elapsed = Date.now() - cur.startedAt
+  const hasProgress = cur.contentLength > 0 && cur.bytesWritten > 0 && elapsed > 0
+  const remainingMs = hasProgress
+    ? Math.max(0, (cur.contentLength - cur.bytesWritten) / (cur.bytesWritten / elapsed))
+    : WAIT_INFLIGHT_UNKNOWN_MS
+  if (remainingMs > WAIT_INFLIGHT_MAX_MS) {
+    if (inflight === cur) cancelPreloadAudio()
+    return null
+  }
+  preloadLog.info(`Audio cache wait at play: ~${Math.round(remainingMs)}ms left`)
+  await Promise.race([
+    cur.done,
+    new Promise<void>((resolve) => setTimeout(resolve, remainingMs + WAIT_INFLIGHT_GRACE_MS)),
+  ])
+  const waited = await findUsablePreloadedUrl(musicInfo, quality)
+  if (waited) return waited
+  // 等不到（超时）：作废仍在途的那份，别跟远程流抢带宽
+  if (inflight === cur) cancelPreloadAudio()
+  return null
 }
 
 /** 刷新重取 / 下载任务：作废某首歌的预加载缓存（含本地文件），避免下次重播又命中坏文件 */
@@ -151,32 +213,62 @@ export const preloadNextMusicAudio = async(
   await mkdir(getCacheDir()).catch(() => {})
   await unlink(filePath).catch(() => {})
   preloadLog.info(`Audio cache start: "${musicInfo.name}" (${targetQuality ?? 'auto'})`)
-  const task = downloadFile(url, filePath)
-  inflight = { musicId: musicInfo.id, path: filePath, jobId: task.jobId, seq }
-  let result: { statusCode?: number, bytesWritten?: number } | null = null
+  let resolveDone = () => {}
+  const done = new Promise<void>((resolve) => { resolveDone = resolve })
+  const toggleId = (musicInfo.meta as any)?.toggleMusicInfo?.id
+  const aliasId = typeof toggleId == 'string' && toggleId && toggleId !== musicInfo.id ? toggleId : null
+  const task = downloadFile(url, filePath, {
+    progressInterval: 250,
+    begin: (res: { contentLength?: number }) => {
+      if (inflight?.seq === seq && res?.contentLength && res.contentLength > 0) inflight.contentLength = res.contentLength
+    },
+    progress: (res: { contentLength?: number, bytesWritten?: number }) => {
+      if (inflight?.seq !== seq) return
+      if (res?.contentLength && res.contentLength > 0) inflight.contentLength = res.contentLength
+      if (typeof res?.bytesWritten == 'number') inflight.bytesWritten = res.bytesWritten
+    },
+  })
+  inflight = {
+    musicId: musicInfo.id,
+    aliasId,
+    path: filePath,
+    quality: targetQuality,
+    jobId: task.jobId,
+    seq,
+    startedAt: Date.now(),
+    contentLength: 0,
+    bytesWritten: 0,
+    done,
+    resolveDone,
+  }
   try {
-    result = await task.promise as any
-  } catch (err) {
-    if (inflight?.seq === seq) inflight = null
-    await unlink(filePath).catch(() => {})
-    preloadLog.warn(`Audio cache failed: ${(err as any)?.message ?? err}`)
-    throw err
+    let result: { statusCode?: number, bytesWritten?: number } | null = null
+    try {
+      result = await task.promise as any
+    } catch (err) {
+      if (inflight?.seq === seq) inflight = null
+      await unlink(filePath).catch(() => {})
+      preloadLog.warn(`Audio cache failed: ${(err as any)?.message ?? err}`)
+      throw err
+    }
+    if (inflight?.seq !== seq) {
+      // 期间被取消 / 被新的一首取代：丢弃半成品
+      await unlink(filePath).catch(() => {})
+      return false
+    }
+    inflight = null
+    const code = result?.statusCode
+    const statusOk = code == null || (code >= 200 && code < 300)
+    const bytesOk = result?.bytesWritten == null || result.bytesWritten > 0
+    if (!statusOk || !bytesOk || !(await fileIsUsable(filePath))) {
+      await unlink(filePath).catch(() => {})
+      preloadLog.warn(`Audio cache failed: status=${code ?? 'unknown'} bytes=${result?.bytesWritten ?? 'unknown'}`)
+      throw new Error(`preload audio failed${code != null ? ` (${code})` : ''}`)
+    }
+    storeEntry(musicInfo, { path: filePath, url, quality: targetQuality })
+    preloadLog.info(`Audio cache done: "${musicInfo.name}" (${targetQuality ?? 'auto'})`)
+    return true
+  } finally {
+    resolveDone()
   }
-  if (inflight?.seq !== seq) {
-    // 期间被取消 / 被新的一首取代：丢弃半成品
-    await unlink(filePath).catch(() => {})
-    return false
-  }
-  inflight = null
-  const code = result?.statusCode
-  const statusOk = code == null || (code >= 200 && code < 300)
-  const bytesOk = result?.bytesWritten == null || result.bytesWritten > 0
-  if (!statusOk || !bytesOk || !(await fileIsUsable(filePath))) {
-    await unlink(filePath).catch(() => {})
-    preloadLog.warn(`Audio cache failed: status=${code ?? 'unknown'} bytes=${result?.bytesWritten ?? 'unknown'}`)
-    throw new Error(`preload audio failed${code != null ? ` (${code})` : ''}`)
-  }
-  storeEntry(musicInfo, { path: filePath, url, quality: targetQuality })
-  preloadLog.info(`Audio cache done: "${musicInfo.name}" (${targetQuality ?? 'auto'})`)
-  return true
 }

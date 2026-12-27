@@ -2,7 +2,7 @@ import { getLyricInfo, getMusicUrlInfo } from '@/core/music'
 import { removeMusicUrlAll } from '@/core/music/utils'
 import { getNextPlayMusicInfo, resetRandomNextMusicInfo } from '@/core/player/player'
 import { startPreload } from '@/core/player/preload'
-import { cancelPreloadAudio, preloadNextMusicAudio } from '@/core/player/preloadCache'
+import { cancelPreloadAudio, cancelPreloadAudioExcept, preloadNextMusicAudio } from '@/core/player/preloadCache'
 import { checkUrl } from '@/utils/request'
 import playerState from '@/store/player/state'
 import { isCached } from '@/plugins/player/utils'
@@ -69,6 +69,9 @@ const preloadNextMusicUrl = async(curTime: number) => {
       await warmPreloadUrl(info.musicInfo, urlInfo.url, urlInfo.quality)
       warmed = true
     } catch {
+      // 【第 307 轮】切歌已作废本轮预加载（requestId 变了）：绝不能再清 URL 缓存/刷新重取——
+      // 那会把刚在播的新歌的链接缓存删掉，起播时又得重新取链。
+      if (requestId !== preloadMusicInfo.requestId) return
       // 【第 53 轮第 2 条】预热失败 = 这条链接不可用：先把它的缓存整体作废再重取。
       // 不作废的话，下一次播放这首歌时读缓存仍会**首选命中**这条坏链（预取写入的坏链
       // 与重取到的好链可能落在不同档位的键上，见 core/music/utils.removeMusicUrlAll 的
@@ -133,8 +136,9 @@ export default () => {
 
   const handleSetPlayInfo = () => {
     resetPreloadInfo()
-    // 切歌：上一首在途的下一首整曲预下载不再有意义（目标已是当前歌），取消并清半成品
-    cancelPreloadAudio()
+    // 【第 307 轮】切歌：在途整曲预下载的目标就是新歌时保留（起播取链会按剩余量等它或取消），
+    // 不是新歌（手动跳去别的歌）才取消并清半成品
+    cancelPreloadAudioExcept(playerState.musicInfo.id)
   }
 
   const handleConfigUpdated: typeof global.state_event.configUpdated = (keys, _settings) => {
