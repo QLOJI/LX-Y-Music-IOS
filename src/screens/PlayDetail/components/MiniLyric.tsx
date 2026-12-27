@@ -197,11 +197,23 @@ const MiniLyric = ({ onPress, style, maxHeight, bleedH = 0, visible = true }: Mi
       resumeInstantRef.current = false
     }, 500)
   }, [])
+  // 【第 304 轮】从后台回前台的首个跟随不瞬跳（回前台会闪一下）：改与「停手自动回位」同速
+  // （RETURN_TO_ACTIVE_MS + easeInOutSine）滑回当前行。压栈页返回仍走上面的瞬跳口径。
+  const resumeReturnRef = useRef(false)
+  const resumeReturnTimerRef = useRef<NodeJS.Timeout | null>(null)
+  const armResumeReturn = useCallback(() => {
+    resumeReturnRef.current = true
+    if (resumeReturnTimerRef.current) clearTimeout(resumeReturnTimerRef.current)
+    resumeReturnTimerRef.current = setTimeout(() => {
+      resumeReturnTimerRef.current = null
+      resumeReturnRef.current = false
+    }, 2000)
+  }, [])
   const prevAppActiveRef = useRef(appActive)
   useEffect(() => {
-    if (appActive && !prevAppActiveRef.current) armResumeInstant()
+    if (appActive && !prevAppActiveRef.current) armResumeReturn()
     prevAppActiveRef.current = appActive
-  }, [appActive, armResumeInstant])
+  }, [appActive, armResumeReturn])
   // 从压栈页返回本屏同理：首个跟随直接落位，不播纵向滑动。
   const prevPageOnTopRef = useRef(pageOnTop)
   useEffect(() => {
@@ -592,6 +604,12 @@ const MiniLyric = ({ onPress, style, maxHeight, bleedH = 0, visible = true }: Mi
       clearTimeout(resumeInstantTimerRef.current)
       resumeInstantTimerRef.current = null
     }
+    const smoothResume = resumeReturnRef.current
+    resumeReturnRef.current = false
+    if (resumeReturnTimerRef.current) {
+      clearTimeout(resumeReturnTimerRef.current)
+      resumeReturnTimerRef.current = null
+    }
     // 【第 173 轮】封面页不可见（歌词页在前台）时不跑换行跟随动画（隐藏页里白烧帧）。
     // 【第 271 轮】被压栈页盖住（pageOnTop=false）同样按不可见处理。
     // 但仍做一次无动画落位：切回封面页的第一帧就已经在当前行，不会先露顶部再跳。
@@ -602,10 +620,15 @@ const MiniLyric = ({ onPress, style, maxHeight, bleedH = 0, visible = true }: Mi
     }
     const info = scrollInfoRef.current
     const offset = getScrollOffset(index)
-    // 后台回前台的首个跟随直接落位，不播滑动动画（避免看起来像刷新/跳动）。
+    // 从压栈页返回本屏的首个跟随直接落位，不播滑动动画（避免看起来像刷新/跳动）。
     if (instant) {
       cancelScroll()
       listRef.current?.scrollToOffset({ offset, animated: false })
+      return
+    }
+    // 后台回前台（非压栈返回）：与停手自动回位同速滑回当前行，不受远距离瞬跳门槛限制
+    if (smoothResume) {
+      animateToLine(index, RETURN_TO_ACTIVE_MS)
       return
     }
     // 还没有过任何滚动信息 = 刚挂载 / 刚换歌，第一次定位必须无动画直接落位。
@@ -724,6 +747,10 @@ const MiniLyric = ({ onPress, style, maxHeight, bleedH = 0, visible = true }: Mi
     if (resumeInstantTimerRef.current) {
       clearTimeout(resumeInstantTimerRef.current)
       resumeInstantTimerRef.current = null
+    }
+    if (resumeReturnTimerRef.current) {
+      clearTimeout(resumeReturnTimerRef.current)
+      resumeReturnTimerRef.current = null
     }
     cancelScroll()
   }, [cancelScroll])
