@@ -910,6 +910,22 @@ export default () => {
     }
   }
 
+  // 【第 312 轮】外部进度写入与显示时钟对齐（非播放态）：启动恢复（handleRestorePlay
+  // 把「记住的播放进度」写进 store）、停止归零、切歌归零等直接 setProgress/setNowPlayTime
+  // 的路径，显示时钟锚点跟着走。否则冷启动显示时钟还锚在 0 —— 占位曲的 trackChanged
+  // （Android）/ 引擎 idle·stopped 事件随后发来的 app_event.pause 会走 handlePause 的
+  // 「冻结值写回 store」（第 282 轮），用 0 把刚恢复进 store 的进度盖掉：进度条只显示
+  // 0:00，要点播放才被引擎位置拉回去。自己发布过的值（lastPublishedSec 一致）不重锚。
+  const handleExternalProgressChanged: typeof global.state_event.playProgressChanged = (progress) => {
+    if (playerState.isPlay) return
+    const now = progress.nowPlayTime
+    if (!Number.isFinite(now)) return
+    if (lastPublishedSec >= 0 && Math.abs(now - lastPublishedSec) < 0.01) return
+    if (Math.abs(now - displayAnchorSec) < 0.01) return
+    anchorDisplay(now, false)
+    lastPublishedSec = now
+  }
+
   // })
 
   const handleConfigUpdated: typeof global.state_event.configUpdated = (keys, _settings) => {
@@ -1062,6 +1078,7 @@ export default () => {
     isProgressDragging = dragging
   })
   global.app_event.on('musicToggled', handleSetPlayInfo)
+  global.state_event.on('playProgressChanged', handleExternalProgressChanged)
   global.state_event.on('configUpdated', handleConfigUpdated)
 
   onScreenStateChange(handleScreenStateChanged)

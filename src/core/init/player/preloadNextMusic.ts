@@ -5,7 +5,9 @@ import { startPreload } from '@/core/player/preload'
 import { cancelPreloadAudio, cancelPreloadAudioExcept, clearPreloadedMusicCache, preloadNextMusicAudio } from '@/core/player/preloadCache'
 import { checkUrl } from '@/utils/request'
 import playerState from '@/store/player/state'
-import { isCached } from '@/plugins/player/utils'
+import { getPositionStamped, isCached } from '@/plugins/player/utils'
+import { AppState, Platform } from 'react-native'
+import BackgroundTimer from 'react-native-background-timer'
 import { prefetchNativeFlacPlayback } from '@/plugins/player/nativeFlac'
 import { onPreloadNext } from '@/utils/nativeModules/utils'
 
@@ -134,7 +136,43 @@ export default () => {
     preloadMusicInfo.preProgress = time
   }
 
+  // 【第 312 轮】Android 后台的最后 10 秒预取：iOS 有原生歌词时钟的 preload-next 事件
+  //（锁屏 / 后台照发），JS 的 playProgressChanged 却被 AppState 门控停发 —— Android 没有
+  // 那条原生事件，后台/锁屏就永远不会触发预取（无感连续播放只有 iOS 生效）。这里补一个
+  // 仅 Android、仅播放中的 1s 位置探针：非前台时直接问引擎真实位置，进最后 10 秒走同一条
+  // 预取链路（与 handlePlayProgressChanged 共用 preloadNextMusicUrl 的 2s 防重入 + memo +
+  // requestId 守卫）；暂停 / 停止即停表，不常驻。
+  let androidBgPreloadTimer: number | null = null
+  const stopAndroidBgPreloadTimer = () => {
+    if (androidBgPreloadTimer == null) return
+    BackgroundTimer.clearInterval(androidBgPreloadTimer)
+    androidBgPreloadTimer = null
+  }
+  const startAndroidBgPreloadTimer = () => {
+    if (Platform.OS != 'android' || androidBgPreloadTimer != null) return
+    androidBgPreloadTimer = BackgroundTimer.setInterval(() => {
+      if (!playerState.isPlay || !playerState.musicInfo.id) return
+      // 前台由 playProgressChanged 驱动，探针只管后台 / 锁屏
+      if (AppState.currentState === 'active') return
+      if (preloadMusicInfo.info || preloadMusicInfo.isLoading) return
+      const duration = playerState.progress.maxPlayTime
+      if (!(duration > 10)) return
+      void getPositionStamped().then((stamped) => {
+        if (!playerState.isPlay || !playerState.musicInfo.id) return
+        if (preloadMusicInfo.info || preloadMusicInfo.isLoading) return
+        const position = stamped.position
+        if (!(position > 0) || !(duration - position < 10)) return
+        void preloadNextMusicUrl(position)
+          .catch(() => {})
+          .then(() => {
+            startPreload()
+          })
+      }).catch(() => {})
+    }, 1000)
+  }
+
   const handleSetPlayInfo = () => {
+    stopAndroidBgPreloadTimer()
     resetPreloadInfo()
     if (consumeAutoNextPending()) {
       // 【第 310 轮】自然连续播放（播完自动下一首）：在途整曲预下载的目标就是新歌时保留
@@ -193,7 +231,11 @@ export default () => {
   global.app_event.on('musicToggled', handleSetPlayInfo)
   global.app_event.on('play', () => {
     void preloadNextMusicLyric()
+    startAndroidBgPreloadTimer()
   })
+  global.app_event.on('pause', stopAndroidBgPreloadTimer)
+  global.app_event.on('stop', stopAndroidBgPreloadTimer)
+  global.app_event.on('error', stopAndroidBgPreloadTimer)
   global.state_event.on('configUpdated', handleConfigUpdated)
   global.state_event.on('playProgressChanged', handlePlayProgressChanged)
 }
