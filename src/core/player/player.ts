@@ -388,7 +388,12 @@ const handleRestorePlay = async(restorePlayInfo: LX.Player.SavedPlayInfo) => {
   if (!musicInfo) return
 
   // Avoid seeking the 2-second placeholder track during startup restore.
-  const restoreTime = settingState.setting['player.isSavePlayTime'] ? restorePlayInfo.time : 0
+  // 【第 311 轮】恢复位置钳在 [0, 时长-1]：落到/越过结尾会被引擎当成播完（进度条满格却
+  // 还在出声 / 立刻「播放完毕」跳下一首）。非法值（NaN/Infinity/负数）一律按 0。
+  const savedTime = Number.isFinite(restorePlayInfo.time) ? Math.max(0, restorePlayInfo.time) : 0
+  const restoreTime = settingState.setting['player.isSavePlayTime']
+    ? (restorePlayInfo.maxTime > 0 ? Math.min(savedTime, Math.max(0, restorePlayInfo.maxTime - 1)) : savedTime)
+    : 0
   // 绑定歌曲 id，交给随后的 setMusicUrl 精确 seek（一次性、只有该曲的非刷新加载会消费）
   pendingRestoreSeek = { id: musicInfo.id, time: Math.max(0, restoreTime) }
   updatePlayProgress(restoreTime, restorePlayInfo.maxTime)

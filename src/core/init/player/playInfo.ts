@@ -20,6 +20,13 @@ export default async(setting: LX.AppSetting) => {
       info.time = Math.min(nativeProgress.time, nativeProgress.duration)
     }
   }
+  // 【第 311 轮】自愈旧版本写坏的落盘记录（毫秒写进了秒字段）：time 明显超过时长时按毫秒
+  // 折算回秒并钳在时长内 —— 否则恢复位置冲过结尾，就是「进度条满格 / 立刻播放完毕跳歌 /
+  // 进度条与声音错位」。
+  if (info.maxTime > 0 && info.time > info.maxTime + 1) {
+    const asSeconds = info.time / 1000
+    info.time = asSeconds <= info.maxTime ? asSeconds : info.maxTime
+  }
   global.lx.restorePlayInfo = info
 
   await playList(info.listId, info.index)

@@ -51,8 +51,11 @@ const savePlayInfoNow = (liveTimeSeconds?: number) => {
   if (liveTimeSeconds == null && isSeekRecently()) return
   // 【第 88 轮第 2 条】支持传入**引擎实时位置**：退后台那一刻 store 里的进度可能刚被切歌
   // 重置成 0（用户报的「强杀后进度是 0 或不是退出前的」），而引擎手上的位置才是真相。
+  // 【第 311 轮】落盘统一按**秒**：SavedPlayInfo.time 全链路（启动恢复 / 原生进度比对 /
+  // 进度条）都按秒读；旧代码这里 liveTimeSeconds * 1000 把毫秒写了进去 → 恢复时被当成秒 =
+  // 位置冲过结尾（进度条满格 / 立刻「播放完毕」跳下一首 / 进度条与声音错位）。
   const time = liveTimeSeconds != null
-    ? liveTimeSeconds * 1000
+    ? liveTimeSeconds
     : playerState.progress.nowPlayTime
   void savePlayInfo({
     time: settingState.setting['player.isSavePlayTime'] ? time : 0,
