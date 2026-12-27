@@ -12,6 +12,8 @@ import { useI18n } from '@/lang'
 import Text from '@/components/common/Text'
 import { getAppCacheSize, clearAppCache, enforceCacheLimit } from '@/utils/nativeModules/cache'
 import { clearMusicUrl } from '@/utils/data'
+import { clearPreloadedMusicCache } from '@/core/player/preloadCache'
+import { resetPreloadNextMusic } from '@/core/init/player/preloadNextMusic'
 
 // 缓存大小上限预设（MB，0 = 不限制）
 const CACHE_LIMIT_OPTIONS = [
@@ -51,15 +53,20 @@ export default memo(() => {
     }).then((confirm) => {
       if (!confirm) return
       setCleaning(true)
-      // clearAppCache 清理 Caches + Tmp 全部缓存；clearMusicUrl 清理播放链接缓存（storage），
-      // 二者互补，无需再单独清理云盘/播放器子目录。
+      // clearAppCache 清理 Caches + Tmp 全部缓存；clearMusicUrl 清理播放链接缓存（storage）；
+      // clearPreloadedMusicCache 清整首预加载缓存（内存表 + 文件），之后下一拍会重新取链缓存
       void Promise.all([
         clearAppCache(),
         clearMusicUrl(),
+        clearPreloadedMusicCache(),
         resetNotificationPermissionCheck(),
         resetIgnoringBatteryOptimizationCheck(),
       ])
-        .then(() => { toast(t('setting_other_cache_clear_success_tip')) })
+        .then(() => {
+          // 【第 306 轮】清完重置预加载态：当前歌仍在最后 10 秒时下一拍重新取链并重新缓存下一首
+          resetPreloadNextMusic()
+          toast(t('setting_other_cache_clear_success_tip'))
+        })
         .finally(() => {
           handleGetCacheSize()
           setCleaning(false)
