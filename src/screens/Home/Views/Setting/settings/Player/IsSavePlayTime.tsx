@@ -19,6 +19,7 @@ export default memo(() => {
       <CheckBoxItem
         check={isSavePlayTime}
         label={t('setting_player_save_play_time')}
+        helpDesc={t('setting_play_save_play_time_desc')}
         onChange={setSavePlayTime}
       />
     </View>
