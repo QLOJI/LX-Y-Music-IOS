@@ -513,7 +513,7 @@
   "setting_play_audio_offload_tip_updated": "Audio offload setting updated; takes effect after restarting the app.",
   "setting_play_audio_offload_tip": "You can enable this option to save power consumption, but on some devices there may be an issue where all songs prompt \"Error loading music\" or \"Unable to play the whole song in full\", this is due to a bug in the current system. \n\nFor those experiencing this issue you can turn off the option and restart the app completely and try again.",
   "setting_play_audio_preload": "Enable audio preloading",
-  "setting_play_audio_preload_desc": "While playing the current song, preload the URL of the next song. If loading the next song fails, it automatically tries the song after that until successful. This effectively avoids stutter and loading waits when switching tracks.",
+  "setting_play_audio_preload_desc": "While playing the current song, preload the URL of the next song and cache the whole song locally during the last 10 seconds, so switching tracks needs no buffering wait. If loading the next song fails, it automatically tries the song after that until successful.",
   "setting_play_audio_preload_tip": "Audio preloading setting updated; takes effect after replaying.",
   "setting_play_auto_clean_played_list": "Automatically empty the played list",
   "setting_play_auto_clean_played_list_tip": "In the shuffle mode, when switching between songs by clicking on a song in the same list as playlist, if \"Automatically empty played list\" is enabled, the songs in the list will participate in the random again.",

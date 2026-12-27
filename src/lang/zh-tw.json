@@ -513,7 +513,7 @@
   "setting_play_audio_offload_tip_updated": "音訊卸載設定已更新，重新啟動應用程式後生效。",
   "setting_play_audio_offload_tip": "啟用音訊移除可以節省耗電量，但在某些裝置上可能會出現所有歌曲都提示「音訊載入出錯」或「無法完整播放整首歌」的問題，這是由於目前系統的 bug 導致的。\n\n對於遇到這個問題的人可以關閉該選項後完全重啟應用再試。",
   "setting_play_audio_preload": "啟用音訊預載",
-  "setting_play_audio_preload_desc": "播放目前歌曲時，提前載入下一首歌曲的播放連結。如果下一首歌曲載入失敗，則自動嘗試載入再下一首歌曲，直到成功為止。這可以有效避免播放切換時出現的卡頓和載入等待。",
+  "setting_play_audio_preload_desc": "播放目前歌曲時，在最後 10 秒提前載入下一首歌曲的播放連結並將整首歌曲快取到本機，切換播放時無需等待緩衝。如果下一首歌曲載入失敗，則自動嘗試載入再下一首歌曲，直到成功為止。",
   "setting_play_audio_preload_tip": "音訊預載設定已更新，重新播放後生效。",
   "setting_play_auto_clean_played_list": "自動清空已播放清單",
   "setting_play_auto_clean_played_list_tip": "隨機播放模式下，透過點擊「與播放清單相同的清單」內的歌曲切歌時，若啟用「自動清空已播放清單」，則已播放的歌曲將重新參與隨機播放。",
