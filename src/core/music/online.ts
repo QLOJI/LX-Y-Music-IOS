@@ -15,6 +15,7 @@ import {
   getCachedLyricInfo, QUALITY_RANK,
 } from './utils'
 import { updateListMusics } from '@/core/list'
+import { getPreloadedMusicUrl, removePreloadedMusic } from '@/core/player/preloadCache'
 import settingState from '@/store/setting/state'
 
 import wySdk from '@/utils/musicSdk/wy'
@@ -89,6 +90,12 @@ export const getMusicUrlInfo = async({
 
   // 如果不是刷新请求，先检查缓存
   if (!isRefresh) {
+    // 【第 305 轮】整首预加载缓存优先：下一首在上一首最后 10 秒已整曲缓存到本地，直接播本地文件
+    const preloaded = await getPreloadedMusicUrl(currentMusicInfo, quality)
+    if (preloaded) {
+      if (preloaded.quality != null) setLastTryQuality(currentMusicInfo.id, preloaded.quality)
+      return { url: preloaded.url, quality: preloaded.quality }
+    }
     // 【第 16 轮第 3 条】天梯模式（未显式指定档）走带达成档映射的读取：预取写入的是
     // 「达成档」键（如 320k），而这里读的是「请求档」（天梯首档，如 flac）——
     // 旧实现键不匹配直接穿透去发请求，用户实测一首歌被取 3 次（起播 / 最后 10 秒预取 / 切歌）。
@@ -102,6 +109,9 @@ export const getMusicUrlInfo = async({
       // getMusicUrl），命中的这条缓存链接本身就属于返回的档位（映射回退时是达成档），用该已知档位兜底。
       return { url: cached.url, quality: cached.quality }
     }
+  } else {
+    // 【第 305 轮】刷新重取 = 这条链接已不可用：同曲的本地预加载缓存一并作废，避免下次重播又命中坏文件
+    void removePreloadedMusic(currentMusicInfo).catch(() => {})
   }
 
   if (isWySource && !hasFullDetails) {

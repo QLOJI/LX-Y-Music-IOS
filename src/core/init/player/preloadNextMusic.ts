@@ -2,6 +2,7 @@ import { getLyricInfo, getMusicUrlInfo } from '@/core/music'
 import { removeMusicUrlAll } from '@/core/music/utils'
 import { getNextPlayMusicInfo, resetRandomNextMusicInfo } from '@/core/player/player'
 import { startPreload } from '@/core/player/preload'
+import { cancelPreloadAudio, preloadNextMusicAudio } from '@/core/player/preloadCache'
 import { checkUrl } from '@/utils/request'
 import playerState from '@/store/player/state'
 import { isCached } from '@/plugins/player/utils'
@@ -25,6 +26,11 @@ const resetPreloadInfo = () => {
   preloadMusicInfo.isLoading = false
 }
 const warmPreloadUrl = async(musicInfo: LX.Player.PlayMusic, url: string, quality?: LX.Quality | null) => {
+  // 本地文件（上一轮预加载已缓存）：已可直接播放，无需校验/下载
+  if (!/^https?:\/\//i.test(url)) return
+  // 【第 305 轮】启用「音频预加载」时：拿到下一首链接后把整首歌缓存到本地（本地缓存命中则直接返回）
+  if (await preloadNextMusicAudio(musicInfo, url, quality)) return
+
   if (await prefetchNativeFlacPlayback(musicInfo, url, quality)) return
 
   const [cached, available] = await Promise.all([
@@ -119,6 +125,8 @@ export default () => {
 
   const handleSetPlayInfo = () => {
     resetPreloadInfo()
+    // 切歌：上一首在途的下一首整曲预下载不再有意义（目标已是当前歌），取消并清半成品
+    cancelPreloadAudio()
   }
 
   const handleConfigUpdated: typeof global.state_event.configUpdated = (keys, _settings) => {

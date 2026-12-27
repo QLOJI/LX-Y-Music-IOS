@@ -1,5 +1,6 @@
-import { getMusicUrl, getLyricInfo } from '@/core/music'
+import { getMusicUrlInfo, getLyricInfo } from '@/core/music'
 import { getNextPlayMusicInfo } from '@/core/player/player'
+import { preloadNextMusicAudio } from '@/core/player/preloadCache'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 import { preloadLog } from '@/utils/preloadLog'
@@ -58,7 +59,7 @@ const preloadNextMusic = async() => {
       try {
         preloadLog.info(`Attempt ${tryCount + 1}/${maxTries} for "${currentInfo.name}" from "${currentInfo.source}"`)
 
-        const url = await getMusicUrl({
+        const { url, quality } = await getMusicUrlInfo({
           musicInfo: currentInfo,
           isRefresh: false,
           allowToggleSource: true,
@@ -72,6 +73,9 @@ const preloadNextMusic = async() => {
 
         success = true
         preloadLog.info(`Success! URL cached for "${currentInfo.name}" (length: ${url?.length || 0})`)
+        // 【第 305 轮】拿到下一首链接后把整首音频缓存到本地（失败吞掉，不影响当前播放；
+        // 首条暖链已触发过时这里是缓存命中，直接返回）
+        void preloadNextMusicAudio(currentInfo, url, quality).catch(() => {})
         // 预取歌词：缓存歌词，切歌后歌词立即就绪，与音频真实位置实时同步，
         // 避免切歌瞬间歌词异步加载造成的「歌词滞后于音频」。
         void getLyricInfo({ musicInfo: currentInfo, isRefresh: false }).catch(() => {})
