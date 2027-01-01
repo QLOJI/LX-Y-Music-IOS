@@ -498,9 +498,7 @@ export default memo(() => {
         />
 
         {isWide ? (
-          // 宽屏（iPad 竖屏/横屏）：日推卡（左，垂直居中）与榜单两行网格（右）
-          // 并排一行，填补单列布局在大屏上的宽度留白；榜单铺 8 个（2×4），
-          // 全部榜单仍从底部 Tab「排行榜」进入
+          // 宽屏（iPad 竖屏/横屏）：日推卡独占顶行；推荐歌单居中段、榜单两行网格置底
           <View style={[styles.sectionGap, styles.wideRow]}>
             {dailyRecNav ? (
               <View style={[styles.wideDaily, padInset != null ? { paddingLeft: padInset } : null]}>
@@ -509,20 +507,6 @@ export default memo(() => {
                   subtitle={t('discovery_daily_subtitle')}
                   onPress={handleOpenDailyRec}
                 />
-              </View>
-            ) : null}
-            {boards.length ? (
-              <View style={styles.wideBoards}>
-                <Text
-                  style={[styles.sectionTitle, padInset != null ? { paddingHorizontal: padInset } : null]}
-                  size={designTypography.title}
-                  color={theme['c-font']}
-                >
-                  {t('nav_top')}
-                </Text>
-                <View style={[styles.boardGrid, padInset != null ? { paddingHorizontal: padInset } : null]}>
-                  {boards.slice(0, 8).map((board) => renderBoardCard(board, true))}
-                </View>
               </View>
             ) : null}
           </View>
@@ -537,32 +521,11 @@ export default memo(() => {
                 />
               </View>
             ) : null}
-
-            {boards.length ? (
-              <View style={styles.sectionGap}>
-                <Text
-                  style={[styles.sectionTitle, padInset != null ? { paddingHorizontal: padInset } : null]}
-                  size={designTypography.title}
-                  color={theme['c-font']}
-                >
-                  {t('nav_top')}
-                </Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  delaysContentTouches={false}
-                  contentContainerStyle={[styles.boardContent, padInset != null ? { paddingHorizontal: padInset } : null]}
-                >
-                  {boards.map((board) => renderBoardCard(board, false))}
-                </ScrollView>
-              </View>
-            ) : null}
           </>
         )}
 
         <View style={styles.sectionGap}>
-          {/* 推荐歌单：固定列数纵向网格（与「歌单」页同款列数公式），
-              列宽由容器实测宽度计算，兼容 iPad 横屏 LandscapeCentered 限宽 */}
+          {/* 推荐歌单：单行横向滑动（列宽沿用歌单页列数公式），兼容 iPad 横屏 LandscapeCentered 限宽 */}
           <PlaylistGrid
             title={t('discovery_playlists_title')}
             data={shelfData}
@@ -571,6 +534,41 @@ export default memo(() => {
         </View>
 
         {renderShelfStatus()}
+
+        {boards.length ? (
+          isWide ? (
+            <View style={styles.sectionGap}>
+              <Text
+                style={[styles.sectionTitle, padInset != null ? { paddingHorizontal: padInset } : null]}
+                size={designTypography.title}
+                color={theme['c-font']}
+              >
+                {t('nav_top')}
+              </Text>
+              <View style={[styles.boardGrid, padInset != null ? { paddingHorizontal: padInset } : null]}>
+                {boards.slice(0, 8).map((board) => renderBoardCard(board, true))}
+              </View>
+            </View>
+          ) : (
+            <View style={styles.sectionGap}>
+              <Text
+                style={[styles.sectionTitle, padInset != null ? { paddingHorizontal: padInset } : null]}
+                size={designTypography.title}
+                color={theme['c-font']}
+              >
+                {t('nav_top')}
+              </Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                delaysContentTouches={false}
+                contentContainerStyle={[styles.boardContent, padInset != null ? { paddingHorizontal: padInset } : null]}
+              >
+                {boards.map((board) => renderBoardCard(board, false))}
+              </ScrollView>
+            </View>
+          )
+        ) : null}
       </ScrollView>
       {selectedPlaylist ? (
         <View style={StyleSheet.absoluteFill}>

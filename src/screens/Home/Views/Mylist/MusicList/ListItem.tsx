@@ -23,7 +23,7 @@ import { designTypography } from '@/theme/DesignTokens'
 import { useButtonRadius } from '@/utils/buttonRadius'
 // 【第 24 轮】行内样式统一：歌曲行的几何/字重/字号只有 components/common/songRowStyles.ts 一份
 // （此前本组件的封面盒、副标题字号、爱心/⋮ 按钮几何与 OnlineList 各行其是 = 用户报的「位置不统一」）。
-import { songRowMetrics, songRowStyles as styles } from '@/components/common/songRowStyles'
+import { songRowMetrics, songRowStyles as styles, coverIndexBadgeMetrics } from '@/components/common/songRowStyles'
 
 export const ITEM_HEIGHT = scaleSizeH(LIST_ITEM_HEIGHT)
 
@@ -172,14 +172,26 @@ const ListItem = memo(
 
           <View style={showCover ? styles.sn : styles.snIndex}>
             {showCover ? (
-              <Image
-                url={coverUrl}
-                style={[
-                  styles.albumArt,
-                  // 歌曲封面 54×54：按自身高度折算半高
-                  { borderRadius: buttonRadius(54) },
-                ]}
-              />
+              <View>
+                <Image
+                  url={coverUrl}
+                  style={[
+                    styles.albumArt,
+                    // 歌曲封面 54×54：按自身高度折算半高
+                    { borderRadius: buttonRadius(54) },
+                  ]}
+                />
+                <View style={styles.coverIndexBadge}>
+                  <Text
+                    style={styles.coverIndexBadgeText}
+                    size={coverIndexBadgeMetrics.textSize}
+                    color="#FFFFFF"
+                    numberOfLines={1}
+                  >
+                    {index + 1}
+                  </Text>
+                </View>
+              </View>
             ) : active ? (
               <PlayingIcon />
             ) : (
