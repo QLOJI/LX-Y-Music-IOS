@@ -3,7 +3,7 @@ import { TouchableOpacity, View } from 'react-native'
 import { usePlayMusicInfo, usePlayerQuality } from '@/store/player/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { useI18n } from '@/lang'
-import Badge from '@/components/common/Badge'
+import Badge, { getBadgeTextColor } from '@/components/common/Badge'
 import Text from '@/components/common/Text'
 import Modal, { type ModalType } from '@/components/common/Modal'
 import { Icon } from '@/components/common/Icon'
@@ -120,6 +120,7 @@ export default memo(({ size = 11 }: { size?: number }) => {
           >
             {QUALITY_OPTIONS.map(({ q, key }, index) => {
               const current = q === currentOption
+              const textColor = getBadgeTextColor(getQualityBadgeByQuality(q).type, theme)
               return (
                 <TouchableOpacity
                   key={q}
@@ -132,7 +133,7 @@ export default memo(({ size = 11 }: { size?: number }) => {
                       : null,
                   ]}
                 >
-                  <Text size={15} color={theme['c-font']}>{t(key)}</Text>
+                  <Text size={15} style={styles.optionText} color={textColor}>{t(key)}</Text>
                   {current ? <Icon name="volume-higt" size={16} color={theme['c-font-label']} /> : null}
                 </TouchableOpacity>
               )
@@ -176,5 +177,8 @@ const styles = createStyle({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  optionText: {
+    fontWeight: '400',
   },
 })
