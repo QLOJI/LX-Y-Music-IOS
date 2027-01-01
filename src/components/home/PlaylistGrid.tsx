@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react'
-import { View } from 'react-native'
+import { ScrollView, View } from 'react-native'
 import { useLayout, useHorizontalMode } from '@/utils/hooks'
 import { scaleSizeW } from '@/utils/pixelRatio'
 import { createStyle } from '@/utils/tools'
@@ -15,9 +15,8 @@ interface PlaylistGridProps {
   onPressItem: (item: ListInfoItem) => void
 }
 
-// 列宽基准与「歌单」页 List.tsx:18-20 完全同源（最小列宽 110/横屏 150、GAP 20、
-// 列数上限 10），保证两处网格观感一致。
-const MIN_WIDTH_PORTRAIT = scaleSizeW(110)
+// 列宽基准与「歌单」页 List.tsx:18-20 同源（GAP 20、列数上限 10）；竖屏最小列宽 90 让手机一屏可见 3 张封面。
+const MIN_WIDTH_PORTRAIT = scaleSizeW(90)
 const MIN_WIDTH_LANDSCAPE = scaleSizeW(150)
 const GAP = scaleSizeW(20)
 const PADDING = scaleSizeW(designSpacing.lg)
@@ -33,6 +32,11 @@ const styles = createStyle({
     // 这里必须传已换算好的值（GAP / ROW_GAP），不要再套 designSpacing 原值。
     columnGap: GAP,
     rowGap: ROW_GAP,
+  },
+  row: {
+    flexDirection: 'row',
+    paddingHorizontal: designSpacing.lg,
+    columnGap: GAP,
   },
 })
 
@@ -72,7 +76,12 @@ const PlaylistGrid = memo(({ title, data, onPressItem }: PlaylistGridProps) => {
     <View onLayout={onLayout}>
       <SectionHeader title={title} />
       {rowInfo.cardWidth > 0 ? (
-        <View style={[styles.grid, padInset != null ? { paddingHorizontal: padInset } : null]}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          delaysContentTouches={false}
+          contentContainerStyle={[styles.row, padInset != null ? { paddingHorizontal: padInset } : null]}
+        >
           {data.map((item) => (
             <PlaylistCard
               key={`${item.source}-${item.id}`}
@@ -81,7 +90,7 @@ const PlaylistGrid = memo(({ title, data, onPressItem }: PlaylistGridProps) => {
               onPress={onPressItem}
             />
           ))}
-        </View>
+        </ScrollView>
       ) : null}
     </View>
   )

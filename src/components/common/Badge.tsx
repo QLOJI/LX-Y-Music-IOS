@@ -23,35 +23,24 @@ const styles = createStyle({
 
 export type BadgeType = 'normal' | 'secondary' | 'tertiary' | 'sq' | 'hq' | 'vip'
 
+export const getBadgeTextColor = (type: BadgeType, theme: LX.ActiveTheme): string => {
+  switch (type) {
+    case 'normal': return theme['c-badge-primary']
+    case 'vip': return 'rgb(214, 69, 65)' // A strong red color
+    case 'sq': return '#ffa900' // Golden yellow
+    case 'hq': return '#007aff' // Blue
+    case 'secondary': return '#b22222' // Brownish red / Dark red (24bit)
+    case 'tertiary': return theme['c-badge-secondary']
+    default: return theme['c-badge-primary']
+  }
+}
+
 export default memo(({ type = 'normal', size = 9, children }: { type?: BadgeType, size?: number, children: string }) => {
   const theme = useTheme()
   // console.log(visible)
-  const colors = useMemo(() => {
-    const colors = { textColor: '' }
-    switch (type) {
-      case 'normal':
-        // colors.bgColor = theme.primary
-        colors.textColor = theme['c-badge-primary']
-        break
-      case 'vip':
-        colors.textColor = 'rgb(214, 69, 65)' // A strong red color
-        break
-      case 'sq':
-        colors.textColor = '#ffa900' // Golden yellow
-        break
-      case 'hq':
-        colors.textColor = '#007aff' // Blue
-        break
-      case 'secondary':
-        colors.textColor = '#b22222' // Brownish red / Dark red (24bit)
-        break
-      case 'tertiary':
-        // colors.bgColor = theme.primary
-        colors.textColor = theme['c-badge-secondary']
-        break
-    }
-    return colors
-  }, [type, theme])
+  const colors = useMemo(() => ({
+    textColor: getBadgeTextColor(type, theme),
+  }), [type, theme])
 
   return (
     <Text style={styles.text} size={size} color={colors.textColor}>

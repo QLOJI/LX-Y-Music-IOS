@@ -16,7 +16,7 @@ import { usePadPageInset } from '@/utils/pageInset'
 import { designTypography } from '@/theme/DesignTokens'
 // 【第 24 轮】行内样式统一：歌曲行的几何/字重/字号只有 components/common/songRowStyles.ts 一份，
 // 本组件不再自带一份（此前这里的 songName 是 '600'，与「我的列表」的细体不一致 = 用户报的字体粗细不同）。
-import { songRowMetrics, songRowStyles as styles } from '@/components/common/songRowStyles'
+import { songRowMetrics, songRowStyles as styles, coverIndexBadgeMetrics } from '@/components/common/songRowStyles'
 import Image from '@/components/common/Image'
 import PlayingIcon from '@/components/common/PlayingIcon'
 import { useIsWyLiked, useIsTxLiked, useIsKgLiked } from '@/store/user/hook'
@@ -63,6 +63,8 @@ type ListItemProps = {
   playingId?: string | null
   listId?: string
   showCover?: boolean
+  /** 我的列表：歌曲封面右下角显示序号角标 */
+  showCoverIndex?: boolean
   hideMenu?: boolean
   /** 自己的歌单（我喜欢 / 自建）：整页歌曲都按「平台已收藏」显示实心红心。 */
   forceLiked?: boolean
@@ -86,6 +88,7 @@ const ListItem = memo(
     isShowInterval,
     listId: _listId,
     showCover = true,
+    showCoverIndex = false,
     hideMenu = false,
     forceLiked = false,
     onUnlike,
@@ -175,14 +178,28 @@ const ListItem = memo(
 
           <View style={showCover ? styles.sn : styles.snIndex}>
             {showCover ? (
-              <Image
-                url={coverUrl}
-                style={[
-                  styles.albumArt,
-                  // 歌曲封面 54×54：按自身高度折算半高
-                  { borderRadius: buttonRadius(54) },
-                ]}
-              />
+              <View>
+                <Image
+                  url={coverUrl}
+                  style={[
+                    styles.albumArt,
+                    // 歌曲封面 54×54：按自身高度折算半高
+                    { borderRadius: buttonRadius(54) },
+                  ]}
+                />
+                {showCoverIndex ? (
+                  <View style={styles.coverIndexBadge}>
+                    <Text
+                      style={styles.coverIndexBadgeText}
+                      size={coverIndexBadgeMetrics.textSize}
+                      color="#FFFFFF"
+                      numberOfLines={1}
+                    >
+                      {index + 1}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
             ) : isPlaying ? (
               <PlayingIcon />
             ) : (
@@ -285,6 +302,7 @@ const ListItem = memo(
       nextProps.selectedList.includes(nextProps.item) ==
       prevProps.selectedList.includes(nextProps.item) &&
       prevProps.showCover === nextProps.showCover &&
+      prevProps.showCoverIndex === nextProps.showCoverIndex &&
       prevProps.forceLiked === nextProps.forceLiked &&
       prevProps.onUnlike === nextProps.onUnlike &&
       prevProps.qualityShowHighest === nextProps.qualityShowHighest
