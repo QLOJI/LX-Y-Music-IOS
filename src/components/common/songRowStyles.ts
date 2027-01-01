@@ -53,8 +53,8 @@ export const songRowMetrics = {
   intervalMinWidth: 44,
 } as const
 
-/** 封面序号角标：同歌单热度角标样式（高20/内边距10/字号11/贴角2）；数字字号 6，整体按 6/11 等比缩放 */
-const COVER_INDEX_BADGE_TEXT_SIZE = 6
+/** 封面序号角标：同歌单热度角标样式（高20/内边距10/字号11/贴角2）；数字字号 7，整体按 7/11 等比缩放 */
+const COVER_INDEX_BADGE_TEXT_SIZE = 7
 const COVER_INDEX_BADGE_SCALE = COVER_INDEX_BADGE_TEXT_SIZE / 11
 export const coverIndexBadgeMetrics = {
   textSize: COVER_INDEX_BADGE_TEXT_SIZE,
@@ -108,6 +108,10 @@ export const songRowStyles = createStyle({
   },
   coverIndexBadgeText: {
     textAlign: 'center',
+    textAlignVertical: 'center',
+    includeFontPadding: false,
+    // 行高与字号同值，配合父容器居中，数字在角标框里上下左右都居中
+    lineHeight: COVER_INDEX_BADGE_TEXT_SIZE,
     fontWeight: '400',
   },
   itemInfo: {
