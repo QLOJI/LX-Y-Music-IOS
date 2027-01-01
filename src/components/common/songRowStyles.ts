@@ -53,8 +53,8 @@ export const songRowMetrics = {
   intervalMinWidth: 44,
 } as const
 
-/** 封面序号角标：同歌单热度角标样式（高20/内边距10/字号11/贴角2）；数字字号对齐音源徽标 KG（9），整体按 9/11 等比缩放 */
-const COVER_INDEX_BADGE_TEXT_SIZE = 9
+/** 封面序号角标：同歌单热度角标样式（高20/内边距10/字号11/贴角2）；数字字号 6，整体按 6/11 等比缩放 */
+const COVER_INDEX_BADGE_TEXT_SIZE = 6
 const COVER_INDEX_BADGE_SCALE = COVER_INDEX_BADGE_TEXT_SIZE / 11
 export const coverIndexBadgeMetrics = {
   textSize: COVER_INDEX_BADGE_TEXT_SIZE,
