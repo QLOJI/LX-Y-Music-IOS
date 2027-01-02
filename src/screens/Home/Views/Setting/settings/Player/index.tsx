@@ -12,6 +12,7 @@ import IsAutoSkipOnError from './IsAutoSkipOnError'
 import IsShowLyricTranslation from './IsShowLyricTranslation'
 import IsShowLyricRoma from './IsShowLyricRoma'
 import IsShowBluetoothLyric from './IsShowBluetoothLyric'
+import IsBluetoothLyricInTitle from './IsBluetoothLyricInTitle'
 import IsS2T from './IsS2T'
 // 【第 63 轮第 2 条】渐入渐出：时长两个滑块 + 曲线开关，插在「将播放的中文歌词转换为繁体」
 // 下面（需求原话点名的位置，顺序即需求文字顺序：先渐入、再渐出、最后曲线）
@@ -39,6 +40,7 @@ export default memo(() => {
       <IsShowLyricTranslation />
       <IsShowLyricRoma />
       <IsShowBluetoothLyric />
+      <IsBluetoothLyricInTitle />
       <IsS2T />
       {/* 用户第 63 轮第 2 条：「位置在将播放的中文歌词转换为繁体选项下面」（顺序即原话顺序） */}
       <FadeInDuration />
