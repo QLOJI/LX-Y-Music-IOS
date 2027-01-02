@@ -1,12 +1,18 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, StyleSheet, TouchableOpacity, View } from 'react-native'
 import LandscapeDetailLayout from '@/components/LandscapeDetailLayout'
 import Text from '@/components/common/Text'
 import MarqueeText from '@/components/common/MarqueeText'
+import Image from '@/components/common/Image'
+import Badge, { type BadgeType } from '@/components/common/Badge'
+import PlayingIcon from '@/components/common/PlayingIcon'
+import { Icon } from '@/components/common/Icon'
+import Menu, { type Menus, type MenuType, type Position } from '@/components/common/Menu'
+import ListMusicAdd, { type MusicAddModalType as ListMusicAddType } from '@/components/MusicAddModal'
 import { useTheme } from '@/store/theme/hook'
 import { useHorizontalMode } from '@/utils/hooks'
 import { useI18n } from '@/lang'
-import { createStyle, toast } from '@/utils/tools'
+import { createStyle, toast, openUrl } from '@/utils/tools'
 import { useDownloadTasks } from '@/store/download/hook'
 import { useSettingValue } from '@/store/setting/hook'
 import { applyOpacity } from '@/utils/colorOpacity'
@@ -15,8 +21,8 @@ import { usePlayMusicInfo } from '@/store/player/hook'
 import { stageOnlineListToDefault } from '@/core/playListToDefault'
 import { getDefaultDownloadPath } from '@/utils/downloadPath'
 import downloadActions from '@/store/download/action'
-import { mkdir, readDir, unlink, stat } from '@/utils/fs'
-import { sizeFormate } from '@/utils'
+import { mkdir, readDir, unlink, stat, shareFile } from '@/utils/fs'
+import { sizeFormate, toOldMusicInfo } from '@/utils'
 import { designRadius, designSpacing, designTypography } from '@/theme/DesignTokens'
 import { useAppActive, useBottomOverlayInset, useHomeCovered, useNavActiveId } from '@/store/common/hook'
 import { useAboveMiniPlayerBottom } from '@/utils/tabBarCollapse'
@@ -25,6 +31,18 @@ import DetailPageTitle from '@/components/common/DetailPageTitle'
 import PillTabs from '@/components/common/PillTabs'
 import SwipeBackArea from '@/components/common/SwipeBackArea'
 import { setNavActiveId } from '@/core/common'
+import { songRowMetrics, songRowStyles as rowStyles, coverIndexBadgeMetrics } from '@/components/common/songRowStyles'
+import { scaleSizeH } from '@/utils/pixelRatio'
+import { LIST_ITEM_HEIGHT } from '@/config/constant'
+import { usePageHorizontalInset } from '@/utils/pageInset'
+import useCoverUrl from '@/utils/hooks/useCoverUrl'
+import { useIsWyLiked, useIsTxLiked, useIsKgLiked } from '@/store/user/hook'
+import { getTxLikeKeys } from '@/utils/txLikeKey'
+import { handleLikeMusic, handleTxLikeMusic, handleKgLikeMusic } from '@/components/OnlineList/listAction'
+import { getQualityBadgeByQuality } from '@/utils/musicQualityBadge'
+import { addTempPlayList } from '@/core/player/tempPlayList'
+import { handleSearchAction } from '@/core/init/deeplink/searchAction'
+import musicSdk from '@/utils/musicSdk'
 
 type TabId = 'local' | 'download'
 
@@ -60,8 +78,12 @@ interface LocalFileItem {
   size: number
 }
 
+type MenuTarget = { kind: 'download' | 'local', index: number }
+
+const ITEM_HEIGHT = scaleSizeH(LIST_ITEM_HEIGHT)
+
 // 本地文件转播放器可识别结构（走 localPlay 本地播放接口）
-const localFileToPlayItem = (item: LocalFileItem): any => ({
+const localFileToPlayItem = (item: LocalFileItem): LX.Music.MusicInfo => ({
   id: item.id,
   name: item.name,
   singer: item.singer,
@@ -73,7 +95,7 @@ const localFileToPlayItem = (item: LocalFileItem): any => ({
     filePath: item.path,
     ext: getExt(item.fileName),
   },
-})
+}) as any
 
 // 下载任务转播放器可识别结构（metadata.musicInfo 供歌词/封面/回退使用）
 const taskToPlayItem = (task: LX.Download.DownloadTask): any => ({
@@ -95,69 +117,174 @@ const taskToPlayItem = (task: LX.Download.DownloadTask): any => ({
   },
 })
 
+// 歌曲行：与「我的列表」同一套行内样式（components/common/songRowStyles.ts）：
+// 封面+序号角标、歌名、音源/音质/VIP 小标+歌手、时长、爱心、三点菜单
 const SongRow = memo(
   ({
-    title,
-    subText,
+    info,
+    index,
     isPlaying,
     selected,
+    intervalText,
+    qualityBadge,
     onPress,
+    onShowMenu,
   }: {
-    title: string
-    subText: string
+    info: LX.Music.MusicInfo
+    index: number
     isPlaying: boolean
     selected: boolean
+    intervalText?: string
+    qualityBadge?: { type: BadgeType, text: string } | null
     onPress: () => void
+    onShowMenu: (position: Position) => void
   }) => {
     const theme = useTheme()
     const buttonOpacity = useSettingValue('theme.buttonOpacity')
-    // 【第 68 轮第 1 条】播放中/选中行的高亮底色改由「歌曲高亮透明度」单独控制；
-    // 未播放/未选中的普通行仍跟「按钮透明度」（它就是页头那种浅底按钮族）。
     const songHighlightOpacity = useSettingValue('theme.songHighlightOpacity')
+    const buttonRadius = useButtonRadius()
+    const hInset = usePageHorizontalInset()
+    const showCover = useSettingValue('list.isShowCover')
+    const isShowAlbumName = useSettingValue('list.isShowAlbumName')
+    const isShowInterval = useSettingValue('list.isShowInterval')
+    const moreButtonRef = useRef<TouchableOpacity>(null)
+    const coverUrl = useCoverUrl(info)
+    const meta = (info.meta ?? {}) as any
+
+    const isWyLiked = useIsWyLiked(meta.songId)
+    const isTxLiked = useIsTxLiked(getTxLikeKeys({ id: info.id, meta }))
+    const isKgLiked = useIsKgLiked(meta.hash || meta.songId)
+    const showLikeButton = info.source === 'wy' || info.source === 'tx' || info.source === 'kg'
+    const isLiked = info.source === 'wy' ? isWyLiked : info.source === 'tx' ? isTxLiked : info.source === 'kg' ? isKgLiked : false
+
+    const handleLike = () => {
+      if (info.source === 'wy') void handleLikeMusic(info as LX.Music.MusicInfoOnline)
+      else if (info.source === 'tx') void handleTxLikeMusic(info as LX.Music.MusicInfoOnline)
+      else if (info.source === 'kg') void handleKgLikeMusic(info as LX.Music.MusicInfoOnline)
+    }
+
+    const handleShowMenu = () => {
+      if (moreButtonRef.current?.measure) {
+        moreButtonRef.current.measure((fx, fy, width, height, px, py) => {
+          onShowMenu({
+            x: Math.ceil(px),
+            y: Math.ceil(py),
+            w: Math.ceil(width),
+            h: Math.ceil(height),
+          })
+        })
+      }
+    }
+
+    const singer = `${info.singer}${isShowAlbumName && meta.albumName ? `·${meta.albumName}` : ''}`
+
     return (
-      <TouchableOpacity
+      <View
         style={{
-          ...styles.songItem,
-          // 播放中/选中行高亮底色：只改颜色 alpha，不用容器 style.opacity
-          // 【第 22 轮·图一/图二】普通行此前走不透明的 c-content-background，绕过了「按钮透明度」
-          // 设置 —— 下载 / 本地两栏每首歌都像贴着一块实心底板，点下去进入 isPlaying 态才变成
-          // 跟随透明度的高亮底，用户看到的「点击后才正常」就是这个差。现在与页头「批量管理 /
-          // 刷新」按钮、播放中/选中行同一口径：同一个 c-primary-background token + applyOpacity。
-          // 【第 46 轮】播放中/选中行走专门的歌曲行语义 token（比 c-primary-background-hover
-          // 深一档）；未播放/未选中行不动——它本来就是浅底，加深的是「选中/播放中」这一档。
+          ...rowStyles.listItem,
+          height: ITEM_HEIGHT,
+          paddingLeft: hInset,
+          paddingRight: hInset,
+          // 播放中/选中行高亮底色走「歌曲高亮透明度」；普通行走「按钮透明度」（与我的列表同口径）
           backgroundColor: isPlaying || selected
             ? applyOpacity(theme['c-list-item-background-selected'], songHighlightOpacity)
             : applyOpacity(theme['c-primary-background'], buttonOpacity),
-          borderColor: isPlaying || selected
-            ? theme['c-primary-background-active']
-            : theme['c-border-background'],
         }}
-        onPress={onPress}
       >
-        <View style={styles.itemInfo}>
-          {/* 【第 30 轮·图十】本地/下载列表的歌名过长同样改为从右到左滚动（原先是「...」） */}
-          <MarqueeText
-            text={title}
-            size={designTypography.body}
-            style={styles.songTitle}
-            color={isPlaying ? theme['c-primary-font'] : theme['c-font']}
-          />
-          <Text
-            size={designTypography.caption}
-            color={isPlaying ? theme['c-primary-alpha-200'] : theme['c-500']}
-            numberOfLines={1}
-          >
-            {subText}
-          </Text>
-        </View>
-        {selected && (
-          <View style={{ ...styles.selectedMark, borderColor: theme['c-primary-background-active'] }}>
-            <Text size={13} color={theme['c-primary-font-active']}>
-              ✓
-            </Text>
+        <TouchableOpacity style={rowStyles.listItemLeft} onPress={onPress}>
+          <View style={showCover ? rowStyles.sn : rowStyles.snIndex}>
+            {showCover ? (
+              <View>
+                <Image
+                  url={coverUrl}
+                  style={[
+                    rowStyles.albumArt,
+                    // 歌曲封面 54×54：按自身高度折算半高
+                    { borderRadius: buttonRadius(54) },
+                  ]}
+                />
+                <View style={rowStyles.coverIndexBadge}>
+                  <Text
+                    style={rowStyles.coverIndexBadgeText}
+                    size={coverIndexBadgeMetrics.textSize}
+                    color="#FFFFFF"
+                    numberOfLines={1}
+                  >
+                    {index + 1}
+                  </Text>
+                </View>
+              </View>
+            ) : isPlaying ? (
+              <PlayingIcon />
+            ) : (
+              <Text color={theme['c-font']} size={songRowMetrics.indexTextSize} style={rowStyles.indexText}>
+                {index + 1}
+              </Text>
+            )}
           </View>
-        )}
-      </TouchableOpacity>
+          <View style={rowStyles.itemInfo}>
+            <MarqueeText
+              text={info.alias ? `${info.name} (${info.alias})` : info.name}
+              color={isPlaying ? theme['c-primary-font'] : theme['c-font']}
+              size={designTypography.body}
+              style={rowStyles.songName}
+            >
+              {info.name}
+              {info.alias ? <Text color={theme['c-font-label']}> ({info.alias})</Text> : null}
+            </MarqueeText>
+            <View style={rowStyles.listItemSingle}>
+              {info.source ? <Badge>{info.source.toUpperCase()}</Badge> : null}
+              {qualityBadge ? <Badge type={qualityBadge.type}>{qualityBadge.text}</Badge> : null}
+              {info.source !== 'local' && meta.fee === 1 ? <Badge type="vip">VIP</Badge> : null}
+              {info.source === 'wy' && meta.originCoverType === 2 ? <Badge type="normal">cover</Badge> : null}
+              <Text
+                style={rowStyles.listItemSingleText}
+                size={songRowMetrics.metaTextSize}
+                color={isPlaying ? theme['c-primary-alpha-200'] : theme['c-500']}
+                numberOfLines={1}
+              >
+                {singer}
+              </Text>
+            </View>
+          </View>
+          {isShowInterval ? (
+            <Text
+              size={songRowMetrics.metaTextSize}
+              style={rowStyles.interval}
+              color={isPlaying ? theme['c-primary-alpha-400'] : theme['c-500']}
+              numberOfLines={1}
+            >
+              {intervalText ?? info.interval ?? ''}
+            </Text>
+          ) : null}
+        </TouchableOpacity>
+        {/* 爱心位恒占位：无收藏能力的音源渲染等宽空 View，保证时长与 ⋮ 对齐 */}
+        {showLikeButton ? (
+          <TouchableOpacity
+            onPress={handleLike}
+            style={[
+              rowStyles.likeButton,
+              { borderRadius: buttonRadius(songRowMetrics.iconButtonSize) },
+            ]}
+          >
+            <Icon
+              name={isLiked ? 'love-filled' : 'love'}
+              size={songRowMetrics.iconSize}
+              color={isLiked ? theme['c-liked'] : theme['c-350']}
+            />
+          </TouchableOpacity>
+        ) : <View style={rowStyles.likeButton} />}
+        <TouchableOpacity
+          onPress={handleShowMenu}
+          ref={moreButtonRef}
+          style={[
+            rowStyles.moreButton,
+            { borderRadius: buttonRadius(songRowMetrics.iconButtonSize) },
+          ]}
+        >
+          <Icon name="dots-vertical" style={{ color: theme['c-350'] }} size={songRowMetrics.iconSize} />
+        </TouchableOpacity>
+      </View>
     )
   },
 )
@@ -194,6 +321,10 @@ export default memo(() => {
   const completedTasks = useMemo(
     () => tasks.filter(task => task.status === 'completed' && task.filePath),
     [tasks],
+  )
+  const localPlayItems = useMemo(
+    () => localFiles.map(localFileToPlayItem),
+    [localFiles],
   )
 
   // 读取已完成下载文件的真实大小（progress.total 在某些场景为 0，导致页面上不显示大小）
@@ -272,12 +403,11 @@ export default memo(() => {
 
   const handlePlayLocal = useCallback(
     (item: LocalFileItem, index: number) => {
-      const playListData = localFiles.map(localFileToPlayItem)
       // 本地文件整份写入试听列表(DEFAULT)，不再走临时列表（见 core/list.ts playOnlineList 的说明）。
       // 注意：试听列表是持久化 + 参与同步的列表，本地文件条目会随它一起被保存/备份。
-      void stageOnlineListToDefault('local_files', playListData, index)
+      void stageOnlineListToDefault('local_files', localPlayItems, index)
     },
-    [localFiles],
+    [localPlayItems],
   )
 
   const handlePlayTask = useCallback(
@@ -288,6 +418,110 @@ export default memo(() => {
     },
     [completedTasks],
   )
+
+  // 行菜单（对齐全端下载管理右键菜单，本地端把「定位文件」替换为「分享文件」）
+  const [menuVisible, setMenuVisible] = useState(false)
+  const menuRef = useRef<MenuType>(null)
+  const [menuTarget, setMenuTarget] = useState<MenuTarget | null>(null)
+  const listMusicAddRef = useRef<ListMusicAddType>(null)
+
+  const handleShowMenu = useCallback((kind: MenuTarget['kind'], index: number, position: Position) => {
+    setMenuTarget({ kind, index })
+    if (menuVisible) {
+      menuRef.current?.show(position)
+    } else {
+      setMenuVisible(true)
+      requestAnimationFrame(() => {
+        menuRef.current?.show(position)
+      })
+    }
+  }, [menuVisible])
+
+  const menuInfo = useMemo(() => {
+    if (!menuTarget) return null
+    if (menuTarget.kind === 'download') {
+      const task = completedTasks[menuTarget.index]
+      if (!task) return null
+      return { musicInfo: task.musicInfo, filePath: task.filePath, kind: menuTarget.kind, index: menuTarget.index }
+    }
+    const item = localFiles[menuTarget.index]
+    const musicInfo = localPlayItems[menuTarget.index]
+    if (!item || !musicInfo) return null
+    return { musicInfo, filePath: item.path, kind: menuTarget.kind, index: menuTarget.index }
+  }, [menuTarget, completedTasks, localFiles, localPlayItems])
+
+  const menuItems = useMemo<Menus>(() => {
+    if (!menuInfo) return []
+    const info = menuInfo.musicInfo
+    const hasDetailPage = typeof (musicSdk[info.source as LX.OnlineSource] as any)?.getMusicDetailPageUrl === 'function'
+    return [
+      { action: 'play', label: t('play') },
+      { action: 'playLater', label: t('play_later') },
+      { action: 'shareFile', label: t('share_file') },
+      { action: 'addTo', label: t('add_to') },
+      { action: 'sourceDetail', label: t('music_detail_page'), disabled: !hasDetailPage },
+      { action: 'search', label: t('nav_search') },
+      { action: 'remove', label: t('delete') },
+    ]
+  }, [menuInfo, t])
+
+  const handleMenuPress = useCallback(({ action }: Menus[number]) => {
+    const target = menuTarget
+    const info = menuInfo
+    if (!target || !info) return
+    switch (action) {
+      case 'play':
+        if (target.kind === 'download') {
+          const task = completedTasks[target.index]
+          if (task) handlePlayTask(task, target.index)
+        } else {
+          const item = localFiles[target.index]
+          if (item) handlePlayLocal(item, target.index)
+        }
+        break
+      case 'playLater':
+        addTempPlayList([{ listId: '', musicInfo: info.musicInfo }])
+        break
+      case 'shareFile':
+        if (!info.filePath) {
+          toast('找不到可分享的音频文件', 'short')
+          break
+        }
+        void shareFile(info.filePath).catch((err: any) => {
+          toast(`分享失败: ${err?.message ?? err}`, 'short')
+        })
+        break
+      case 'addTo':
+        listMusicAddRef.current?.show({ musicInfo: info.musicInfo, listId: '', isMove: false })
+        break
+      case 'sourceDetail': {
+        if (info.musicInfo.source === 'local') break
+        const url = musicSdk[info.musicInfo.source as LX.OnlineSource]?.getMusicDetailPageUrl(toOldMusicInfo(info.musicInfo as LX.Music.MusicInfoOnline))
+        if (url) void openUrl(url)
+        break
+      }
+      case 'search': {
+        const keyword = `${info.musicInfo.name ?? ''} ${info.musicInfo.singer ?? ''}`.trim()
+        if (keyword) void handleSearchAction('search', { keyword })
+        break
+      }
+      case 'remove':
+        if (target.kind === 'download') {
+          const task = completedTasks[target.index]
+          if (!task) break
+          const removeFile = task.filePath ? unlink(task.filePath).catch(() => {}) : Promise.resolve()
+          void removeFile.then(() => { downloadActions.removeTask(task.id) })
+        } else {
+          const item = localFiles[target.index]
+          if (!item) break
+          void unlink(item.path).catch(() => {}).then(() => scanLocalDir())
+        }
+        toast('已删除', 'short')
+        break
+      default:
+        break
+    }
+  }, [menuTarget, menuInfo, completedTasks, localFiles, handlePlayTask, handlePlayLocal, scanLocalDir])
 
   // 批量管理模式：点击行改为切换选中，底部出现 全选 / 已选 / 删除 操作栏
   const [selecting, setSelecting] = useState(false)
@@ -347,40 +581,41 @@ export default memo(() => {
   const renderDownloadItem = useCallback(
     ({ item, index }: { item: LX.Download.DownloadTask, index: number }) => {
       const fileSize = taskSizes[item.id] ?? item.progress?.total ?? 0
+      const qualityInfo = getQualityBadgeByQuality(item.quality)
       return (
         <View style={isHorizontal ? styles.itemWrapper : null}>
           <SongRow
-            title={item.musicInfo.name}
-            subText={[
-              item.musicInfo.singer,
-              item.quality ? item.quality.toUpperCase() : '',
-              fileSize ? sizeFormate(fileSize) : '',
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+            info={item.musicInfo}
+            index={index}
             isPlaying={isPlayingId == item.id}
             selected={selectedIds.has(item.id)}
+            intervalText={item.musicInfo.interval || (fileSize ? sizeFormate(fileSize) : '')}
+            qualityBadge={{ type: qualityInfo.type, text: t(qualityInfo.key) }}
             onPress={() => { selecting ? toggleSelect(item.id) : handlePlayTask(item, index) }}
+            onShowMenu={(position) => { handleShowMenu('download', index, position) }}
           />
         </View>
       )
     },
-    [isHorizontal, isPlayingId, selectedIds, selecting, toggleSelect, handlePlayTask, taskSizes],
+    [isHorizontal, isPlayingId, selectedIds, selecting, toggleSelect, handlePlayTask, taskSizes, t, handleShowMenu],
   )
 
   const renderLocalItem = useCallback(
     ({ item, index }: { item: LocalFileItem, index: number }) => (
       <View style={isHorizontal ? styles.itemWrapper : null}>
         <SongRow
-          title={item.name}
-          subText={[item.singer, item.size ? sizeFormate(item.size) : ''].filter(Boolean).join(' · ')}
+          info={localPlayItems[index]}
+          index={index}
           isPlaying={isPlayingId == item.id}
           selected={selectedIds.has(item.id)}
+          intervalText={item.size ? sizeFormate(item.size) : ''}
+          qualityBadge={null}
           onPress={() => { selecting ? toggleSelect(item.id) : handlePlayLocal(item, index) }}
+          onShowMenu={(position) => { handleShowMenu('local', index, position) }}
         />
       </View>
     ),
-    [isHorizontal, isPlayingId, selectedIds, selecting, toggleSelect, handlePlayLocal],
+    [isHorizontal, isPlayingId, selectedIds, selecting, toggleSelect, handlePlayLocal, localPlayItems, handleShowMenu],
   )
 
   // 【第 21 轮·图七】右滑返回「我的」主界面：与排行榜页（Leaderboard/Vertical）同一条
@@ -562,6 +797,8 @@ export default memo(() => {
       {/* 【第 21 轮·图七】右滑返回「我的」主界面：铺满整页的右缘手势带（与排行榜页同一条）。
           本页没有二级浮层，直接常开。 */}
       <SwipeBackArea onBack={handleBackToLove} />
+      <ListMusicAdd ref={listMusicAddRef} />
+      {menuVisible ? <Menu ref={menuRef} menus={menuItems} onPress={handleMenuPress} /> : null}
     </View>
   )
 })
@@ -607,23 +844,6 @@ const styles = createStyle({
     flex: 1,
     maxWidth: '50%',
   },
-  songItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 62,
-    marginHorizontal: designSpacing.md,
-    marginBottom: designSpacing.sm,
-    paddingHorizontal: designSpacing.md,
-    borderWidth: 1,
-    borderRadius: designRadius.lg,
-  },
-  songTitle: {
-    fontWeight: '600',
-  },
-  itemInfo: {
-    flex: 1,
-    gap: 4,
-  },
   empty: {
     paddingTop: 60,
     alignItems: 'center',
@@ -652,14 +872,5 @@ const styles = createStyle({
   },
   selectBarBtnDisabled: {
     opacity: 0.5,
-  },
-  selectedMark: {
-    width: 22,
-    height: 22,
-    marginLeft: designSpacing.sm,
-    borderRadius: 999,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 })
