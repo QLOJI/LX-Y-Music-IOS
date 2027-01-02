@@ -5,7 +5,7 @@ import { bootLog, getBootLog } from '@/utils/bootLog'
 import '@/config/globalData'
 import { getFontSize } from '@/utils/data'
 import { withTimeout } from '@/utils/withTimeout'
-import { exitApp } from './utils/nativeModules/utils'
+import { exitApp, hideSplash } from './utils/nativeModules/utils'
 import { windowSizeTools } from './utils/windowSizeTools'
 import { listenLaunchEvent } from './navigation/regLaunchedEvent'
 import { tipDialog } from './utils/tools'
@@ -104,6 +104,7 @@ void Promise.all([
       try {
         handlePushedHomeScreen = await init()
       } catch (err: any) {
+        hideSplash()
         void tipDialog({
           title: '初始化失败 (Init Failed)',
           message: `Boot Log:\n${tryGetBootLog()}\n\n${(err.stack ?? err.message) as string}`,
@@ -125,9 +126,15 @@ void Promise.all([
       await navigations
         .pushHomeScreen()
         .then(() => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              hideSplash()
+            })
+          })
           void handlePushedHomeScreen()
         })
         .catch((err: any) => {
+          hideSplash()
           void tipDialog({
             title: 'Error',
             message: ((err.stack ?? err.message) as string).slice(0, 1600),
@@ -140,6 +147,7 @@ void Promise.all([
     })
   })
   .catch((err) => {
+    hideSplash()
     void tipDialog({
       title: '初始化失败 (Init Failed)',
       message: `Boot Log:\n\n${(err.stack ?? err.message) as string}`,
