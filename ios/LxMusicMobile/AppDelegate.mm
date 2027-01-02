@@ -780,7 +780,7 @@ static void LXForceNowPlayingCardRepaint(void);
 static NSString *LXNowPlayingStatusText = nil;
 static void LXSetNowPlayingStatusText(NSString *text);
 static void LXSetNowPlayingCurrentLine(NSString *text);
-// 锁屏/蓝牙歌词固定显示在歌名处（title）：上方歌词、下方演唱者（部分车机只渲染 title 行）
+// 锁屏/蓝牙歌词显示位置：YES（默认）= 标题位置（上方歌词、下方演唱者）；NO = 歌手处（原样）
 static BOOL LXNowPlayingLyricInTitle = YES;
 static NSString *LXNowPlayingLyricFieldKey(void) {
   return LXNowPlayingLyricInTitle ? MPMediaItemPropertyTitle : MPMediaItemPropertyArtist;
@@ -1587,6 +1587,9 @@ static void LXSetNowPlayingInfo(NSDictionary *metadata) {
     NSString *title = [metadata[@"title"] isKindOfClass:[NSString class]] ? metadata[@"title"] : nil;
     NSString *artist = [metadata[@"artist"] isKindOfClass:[NSString class]] ? metadata[@"artist"] : nil;
     NSString *album = [metadata[@"album"] isKindOfClass:[NSString class]] ? metadata[@"album"] : nil;
+    if ([metadata objectForKey:@"lyricInTitle"] != nil) {
+      LXNowPlayingLyricInTitle = [metadata[@"lyricInTitle"] boolValue];
+    }
     NSNumber *duration = [metadata[@"duration"] isKindOfClass:[NSNumber class]] ? metadata[@"duration"] : nil;
     NSNumber *elapsedTime = [metadata[@"elapsedTime"] isKindOfClass:[NSNumber class]] ? metadata[@"elapsedTime"] : nil;
     NSNumber *playbackRate = [metadata[@"playbackRate"] isKindOfClass:[NSNumber class]] ? metadata[@"playbackRate"] : nil;
