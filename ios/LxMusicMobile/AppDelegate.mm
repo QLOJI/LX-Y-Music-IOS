@@ -8414,6 +8414,27 @@ static void LXEnqueuePendingRemoteCommandBody(NSDictionary *body) {
   }
 }
 
+// App 快捷指令（App Intents）来的动作：Swift 侧写 UserDefaults 队列并 post LXRemoteCommand 通知。
+// JS 已监听时通知直接消化（消费掉队列项）；JS 未就绪时留在队列，由 startObserving 补投。
+static NSString * const LXShortcutPendingCommandsKey = @"lx_shortcut_pending_commands";
+static NSArray<NSString *> *LXTakePendingShortcutCommands(void) {
+  NSArray<NSString *> *list = [[NSUserDefaults standardUserDefaults] stringArrayForKey:LXShortcutPendingCommandsKey];
+  if (list.count == 0) return @[];
+  [[NSUserDefaults standardUserDefaults] removeObjectForKey:LXShortcutPendingCommandsKey];
+  return list;
+}
+static BOOL LXConsumePendingShortcutCommand(NSString *command) {
+  if (command.length == 0) return NO;
+  NSArray<NSString *> *list = [[NSUserDefaults standardUserDefaults] stringArrayForKey:LXShortcutPendingCommandsKey];
+  if (list.count == 0) return NO;
+  NSMutableArray<NSString *> *mutable = [list mutableCopy];
+  NSUInteger idx = [mutable indexOfObject:command];
+  if (idx == NSNotFound) return NO;
+  [mutable removeObjectAtIndex:idx];
+  [[NSUserDefaults standardUserDefaults] setObject:[mutable copy] forKey:LXShortcutPendingCommandsKey];
+  return YES;
+}
+
 @interface UtilsModule : RCTEventEmitter<RCTBridgeModule>
 @property (nonatomic, assign) BOOL hasListeners;
 @end
@@ -8524,6 +8545,11 @@ RCT_EXPORT_MODULE();
 
 - (void)startObserving {
   self.hasListeners = YES;
+  // App 快捷指令（App Intents）在 JS 就绪前留下的动作并入同一条补投队列
+  for (NSString *shortcutCommand in LXTakePendingShortcutCommands()) {
+    if (![shortcutCommand isKindOfClass:[NSString class]] || shortcutCommand.length == 0) continue;
+    LXEnqueuePendingRemoteCommandBody(@{ @"command": shortcutCommand });
+  }
   // 【第 41 轮】把「监听者不在时」暂存的遥控命令按序补投（见 LXPendingRemoteCommandBodies
   // 的说明）。用户按下的键不许凭空消失：这里补投掉，否则锁屏 / 灵动岛的按键就是「点了没反应」。
   // 只补投 remote-command：其它事件都是状态广播（重播无意义），按键是用户的**意图**。
@@ -8626,6 +8652,9 @@ RCT_EXPORT_MODULE();
   NSDictionary *userInfo = [notification.userInfo isKindOfClass:[NSDictionary class]] ? notification.userInfo : @{};
   NSString *command = [userInfo[@"command"] isKindOfClass:[NSString class]] ? userInfo[@"command"] : @"";
   if (!command.length) return;
+
+  // App 快捷指令通知带 lxShortcut 标记：通知与 UserDefaults 队列谁先到谁消化，晚到的一方直接忽略（防重复）
+  if ([userInfo[@"lxShortcut"] boolValue] && !LXConsumePendingShortcutCommand(command)) return;
 
   NSMutableDictionary *body = [NSMutableDictionary dictionaryWithDictionary:userInfo];
   body[@"command"] = command;
