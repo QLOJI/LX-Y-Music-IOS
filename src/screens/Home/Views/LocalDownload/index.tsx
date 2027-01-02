@@ -32,7 +32,7 @@ import PillTabs from '@/components/common/PillTabs'
 import SwipeBackArea from '@/components/common/SwipeBackArea'
 import { setNavActiveId } from '@/core/common'
 import { songRowMetrics, songRowStyles as rowStyles, coverIndexBadgeMetrics } from '@/components/common/songRowStyles'
-import { scaleSizeH } from '@/utils/pixelRatio'
+import { scaleSizeH, scaleSizeW, setSpText } from '@/utils/pixelRatio'
 import { LIST_ITEM_HEIGHT } from '@/config/constant'
 import { usePageHorizontalInset } from '@/utils/pageInset'
 import useCoverUrl from '@/utils/hooks/useCoverUrl'
@@ -465,6 +465,19 @@ export default memo(() => {
     ]
   }, [menuInfo, t])
 
+  // 菜单宽度按最长选项自适应：默认 100 会把「歌曲详情页」这类 5 字选项截成「歌曲详...」
+  const menuItemWidth = useMemo(() => {
+    const fontSize = setSpText(15)
+    let maxWidth = 0
+    for (const item of menuItems) {
+      if (typeof item.label !== 'string') continue
+      let width = 0
+      for (const ch of item.label) width += ch.charCodeAt(0) > 0xff ? fontSize : fontSize * 0.6
+      if (width > maxWidth) maxWidth = width
+    }
+    return Math.max(scaleSizeW(100), Math.ceil(maxWidth) + 28)
+  }, [menuItems])
+
   const handleMenuPress = useCallback(({ action }: Menus[number]) => {
     const target = menuTarget
     const info = menuInfo
@@ -798,7 +811,7 @@ export default memo(() => {
           本页没有二级浮层，直接常开。 */}
       <SwipeBackArea onBack={handleBackToLove} />
       <ListMusicAdd ref={listMusicAddRef} />
-      {menuVisible ? <Menu ref={menuRef} menus={menuItems} onPress={handleMenuPress} /> : null}
+      {menuVisible ? <Menu ref={menuRef} menus={menuItems} onPress={handleMenuPress} width={menuItemWidth} /> : null}
     </View>
   )
 })
