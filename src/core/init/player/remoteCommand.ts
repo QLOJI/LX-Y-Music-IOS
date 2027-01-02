@@ -1,4 +1,4 @@
-import { onRemoteCommand } from '@/utils/nativeModules/utils'
+import { onRemoteCommand, onShortcutCommand } from '@/utils/nativeModules/utils'
 // 【第 49 轮·双通路单一漏斗（2026-10-10）】本文件从「唯一入口」瘦身为**纯适配器**：
 // 锁屏 / 灵动岛 / 控制中心 / 车机的遥控命令现在有两条原生通路可以送达 JS
 //（本文件的 'remote-command' 事件；RNTP 的 remote-play / remote-pause / remote-next /
@@ -13,5 +13,8 @@ import { dispatchRemoteCommand } from '@/plugins/player/service'
 export default () => {
   onRemoteCommand((event) => {
     dispatchRemoteCommand(event.command, event.position)
+  })
+  onShortcutCommand((command) => {
+    dispatchRemoteCommand(command)
   })
 }
