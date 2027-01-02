@@ -8,6 +8,8 @@ interface NowPlayingInfoMetadata {
   duration?: number
   elapsedTime?: number
   playbackRate?: number
+  /** 蓝牙歌词是否显示在标题位置（true=歌名处歌词，false=歌手处歌词） */
+  lyricInTitle?: boolean
   /** elapsedTime 快照的原生时钟戳（CACurrentMediaTime 毫秒）：歌词时钟重锚回放用，不进系统 info */
   elapsedTimeSnapshotAt?: number
   /** elapsedTime 快照的墙钟年龄（毫秒，无原生戳时的回放补偿），不进系统 info */
