@@ -312,6 +312,21 @@ export const onRemoteCommand = (
   }
 }
 
+// Android：App 快捷方式（长按图标 / App Shortcuts）带来的 播放/暂停/上一首/下一首
+export const onShortcutCommand = (
+  handler: (command: string) => void,
+): (() => void) => {
+  if (isIOS || !UtilsModule) return () => {}
+  const eventEmitter = new NativeEventEmitter(UtilsModule)
+  const eventListener = eventEmitter.addListener('shortcut-command', (event) => {
+    const command = event?.command
+    if (typeof command == 'string' && command) handler(command)
+  })
+  return () => {
+    eventListener.remove()
+  }
+}
+
 // 【第 31 轮·条六】蓝牙音频设备接入 / 移除（原生比对路由变化前后两条路由有没有蓝牙输出：
 // A2DP / HFP / BLE，从「没有」翻成「有」或反过来才发 —— 只比有无不比端口明细，
 // 通话时的 A2DP↔HFP 换挡不算设备变化）。用户要求：连接或断开都暂停播放。
