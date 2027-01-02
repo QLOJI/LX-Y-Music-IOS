@@ -8427,11 +8427,11 @@ static BOOL LXConsumePendingShortcutCommand(NSString *command) {
   if (command.length == 0) return NO;
   NSArray<NSString *> *list = [[NSUserDefaults standardUserDefaults] stringArrayForKey:LXShortcutPendingCommandsKey];
   if (list.count == 0) return NO;
-  NSMutableArray<NSString *> *mutable = [list mutableCopy];
-  NSUInteger idx = [mutable indexOfObject:command];
+  NSMutableArray<NSString *> *pendingList = [list mutableCopy];
+  NSUInteger idx = [pendingList indexOfObject:command];
   if (idx == NSNotFound) return NO;
-  [mutable removeObjectAtIndex:idx];
-  [[NSUserDefaults standardUserDefaults] setObject:[mutable copy] forKey:LXShortcutPendingCommandsKey];
+  [pendingList removeObjectAtIndex:idx];
+  [[NSUserDefaults standardUserDefaults] setObject:[pendingList copy] forKey:LXShortcutPendingCommandsKey];
   return YES;
 }
 
