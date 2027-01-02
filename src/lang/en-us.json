@@ -579,6 +579,8 @@
   "setting_version_show_ver_modal": "Open Update Window 🚀",
   "share_card_title_music": "Share \"{name}\" to...",
   "share_title_music": "Song Sharing",
+  "share_file": "Share File",
+  "music_detail_page": "Song Details",
   "singer": "Artist: {name}",
   "songlist_hot": "Top",
   "songlist_hot_collect": "Top Collect",

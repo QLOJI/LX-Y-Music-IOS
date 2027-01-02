@@ -579,6 +579,8 @@
   "setting_version_show_ver_modal": "開啟更新視窗 🚀",
   "share_card_title_music": "將「{name}」分享到...",
   "share_title_music": "歌曲分享",
+  "share_file": "分享檔案",
+  "music_detail_page": "歌曲詳情頁",
   "singer": "演出者：{name}",
   "songlist_hot": "最熱",
   "songlist_hot_collect": "熱藏",
