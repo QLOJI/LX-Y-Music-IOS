@@ -10,6 +10,7 @@ import playerState from '@/store/player/state'
 import { getTimelineDuration } from '@/core/player/timeline'
 import { isPlaybackConfirmed } from '@/core/player/playbackGate'
 import {
+  formatNowPlayingTitleLine,
   getCurrentTrack,
   getTrackDuration,
   initTrackInfo as handleInitTrackInfo,
@@ -108,18 +109,27 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo, lyric?: string, isPlayi
   let album: string | undefined
   const lyricText = typeof lyric == 'string' ? lyric : ''
   const hasLyric = lyricText.length > 0
-  // 锁屏 / 蓝牙歌词统一显示在歌名处（上方歌词、下方演唱者）；无歌词时显示歌名 / 歌手
+  const lyricInTitle = settingState.setting['player.isBluetoothLyricInTitle'] ?? true
   if (Platform.OS == 'ios') {
-    name = hasLyric ? lyricText : (mInfo.name ?? 'Unknow')
-    singer = mInfo.singer ?? ''
+    if (lyricInTitle) {
+      name = hasLyric ? lyricText : (mInfo.name ?? 'Unknow')
+      singer = mInfo.singer ?? ''
+    } else {
+      name = formatNowPlayingTitleLine(mInfo.name ?? 'Unknow', mInfo.singer ?? '')
+      singer = lyricText
+    }
     album = ''
   } else if (!state.isPlaying || !hasLyric) {
     name = mInfo.name ?? 'Unknow'
     singer = mInfo.singer ?? 'Unknow'
     album = mInfo.album ?? undefined
-  } else {
+  } else if (lyricInTitle) {
     name = lyricText
     singer = mInfo.singer ?? ''
+    album = mInfo.album ?? undefined
+  } else {
+    name = formatNowPlayingTitleLine(mInfo.name ?? 'Unknow', mInfo.singer ?? '')
+    singer = lyricText
     album = mInfo.album ?? undefined
   }
   // 带快照时间信息的位置（nativeFlac 原生时钟戳 / AVPlayer 年龄估计）：
@@ -176,7 +186,10 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo, lyric?: string, isPlayi
     duration: resolveMetadataDuration(state.prevDuration),
     ...elapsedFields,
     ...(Platform.OS == 'ios'
-      ? { playbackRate: isPlaying && playbackConfirmed ? settingState.setting['player.playbackRate'] : 0 }
+      ? {
+          playbackRate: isPlaying && playbackConfirmed ? settingState.setting['player.playbackRate'] : 0,
+          lyricInTitle,
+        }
       : {}),
   }
   await updateCurrentTrackMetadata(metadata)

@@ -71,6 +71,12 @@ declare global {
       'player.isShowBluetoothLyric': boolean
 
       /**
+       * 蓝牙歌词显示在标题位置：true（默认）= 歌词在歌名处（上方歌词、下方演唱者）；
+       * false = 歌词在歌手处（原样）。
+       */
+      'player.isBluetoothLyricInTitle': boolean
+
+      /**
        * 播放详情页是否显示音频可视化（实验性）
        */
       'player.audioVisualization': boolean

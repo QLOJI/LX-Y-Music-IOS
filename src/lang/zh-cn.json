@@ -539,6 +539,8 @@
   "setting_play_save_play_time": "记住播放进度",
   "setting_play_save_play_time_desc": "记住播放进度，下次启动继续播放。",
   "setting_play_show_bluetooth_lyric": "显示蓝牙歌词",
+  "setting_play_bluetooth_lyric_in_title": "蓝牙歌词显示在标题位置",
+  "setting_play_bluetooth_lyric_in_title_desc": "勾选：歌词显示在歌名处（上方歌词、下方演唱者）；取消：歌词显示在歌手处。",
   "setting_play_show_notification_image": "在通知栏显示歌曲专辑封面图片",
   "setting_play_show_roma": "显示歌词罗马音（如果可用）",
   "setting_play_show_translation": "显示歌词翻译（如果可用）",
