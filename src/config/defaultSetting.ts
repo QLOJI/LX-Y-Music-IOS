@@ -149,9 +149,6 @@ const defaultSetting: LX.AppSetting = {
   // 读的都是同一份 MPNowPlayingInfoCenter，artist 字段承载歌词行）；
   // 关 = 只显示歌名·歌手，不推送歌词行。默认开，保持既有行为。
   'player.isShowBluetoothLyric': true,
-  // 歌词显示位置：false = 歌手处（artist，默认）；true = 歌名处（title，上方歌词下方演唱者）
-  // 部分车机只渲染歌名行（title），歌词放歌手行看不见；切换后立即重发当前歌词。
-  'player.isBluetoothLyricInTitle': false,
 
   'playDetail.isCoverSpin': false,
   'playDetail.style.align': 'center',

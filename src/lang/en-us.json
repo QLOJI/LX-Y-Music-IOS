@@ -536,8 +536,6 @@
   "setting_play_save_play_time": "Remember playback progress",
   "setting_play_save_play_time_desc": "Save playback progress and resume next launch.",
   "setting_play_show_bluetooth_lyric": "Show lyrics from bluetooth",
-  "setting_play_bluetooth_lyric_in_title": "Show lyrics in the title field",
-  "setting_play_bluetooth_lyric_in_title_desc": "On: lyrics appear in the title field (lyrics on top, artist below). Off: lyrics appear in the artist field (default).",
   "setting_play_show_notification_image": "Show album cover in notification bar",
   "setting_play_show_roma": "Show romanized lyrics if available",
   "setting_play_show_translation": "Show translated lyrics if available",
