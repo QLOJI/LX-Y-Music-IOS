@@ -41,7 +41,6 @@ let prevLyric: string | undefined
  * 必须在 iOS 下才有意义（其他平台走系统通知栏，不接受歌词行）。
  */
 export const applyBluetoothLyricSetting = () => {
-  if (Platform.OS != 'ios') return
   const on = isShowBluetoothLyric()
   if (on) {
     // 【第 124 轮】先声明时间轴归属，再交时间轴：原生要据此避免「新歌首个元数据发布」
@@ -75,7 +74,7 @@ export default async(setting: LX.AppSetting) => {
     toggleRoma(setting['player.isShowLyricRoma']),
   ])
 
-  if (Platform.OS == 'ios') {
+  if (Platform.OS === 'ios' || Platform.OS === 'android') {
     onLyricPlay((line, text) => {
       // 装载窗口内不发布：此时的行要么是 onSetLyric 的空行、要么是重锚前的陈旧行
       // （见 lyricLoading 注释）。窗口结束时会按引擎位置把当前行仲裁到位。
