@@ -780,6 +780,11 @@ static void LXForceNowPlayingCardRepaint(void);
 static NSString *LXNowPlayingStatusText = nil;
 static void LXSetNowPlayingStatusText(NSString *text);
 static void LXSetNowPlayingCurrentLine(NSString *text);
+// 锁屏/蓝牙歌词显示位置：NO = 歌手处（artist，默认）；YES = 歌名处（title，上方歌词下方演唱者）
+static BOOL LXNowPlayingLyricInTitle = NO;
+static NSString *LXNowPlayingLyricFieldKey(void) {
+  return LXNowPlayingLyricInTitle ? MPMediaItemPropertyTitle : MPMediaItemPropertyArtist;
+}
 // 【第 45 轮】前置声明：遥控命令处理器（LXHandleRemoteCommandEvent，定义在本文件前面）
 // 的「按下即对表」要调用它，而它的定义在更下面（唯一写入口，见 LXApplyNowPlayingInfo）。
 static void LXApplyNowPlayingInfo(void);
@@ -1582,6 +1587,9 @@ static void LXSetNowPlayingInfo(NSDictionary *metadata) {
     NSString *title = [metadata[@"title"] isKindOfClass:[NSString class]] ? metadata[@"title"] : nil;
     NSString *artist = [metadata[@"artist"] isKindOfClass:[NSString class]] ? metadata[@"artist"] : nil;
     NSString *album = [metadata[@"album"] isKindOfClass:[NSString class]] ? metadata[@"album"] : nil;
+    if ([metadata objectForKey:@"lyricInTitle"] != nil) {
+      LXNowPlayingLyricInTitle = [metadata[@"lyricInTitle"] boolValue];
+    }
     NSNumber *duration = [metadata[@"duration"] isKindOfClass:[NSNumber class]] ? metadata[@"duration"] : nil;
     NSNumber *elapsedTime = [metadata[@"elapsedTime"] isKindOfClass:[NSNumber class]] ? metadata[@"elapsedTime"] : nil;
     NSNumber *playbackRate = [metadata[@"playbackRate"] isKindOfClass:[NSNumber class]] ? metadata[@"playbackRate"] : nil;
@@ -1616,7 +1624,10 @@ static void LXSetNowPlayingInfo(NSDictionary *metadata) {
     if (musicId.length == 0 && LXNowPlayingHasLyricTimeline()) isNewSong = NO;
     if (musicId.length > 0) LXNowPlayingMusicId = [musicId copy];
 
-    if (title != nil) info[MPMediaItemPropertyTitle] = title;
+    if (title != nil) {
+      // 歌词显示在歌名处且状态文案覆盖期间，不让元数据发布把状态文案顶掉
+      if (!(LXNowPlayingLyricInTitle && LXNowPlayingStatusText.length > 0)) info[MPMediaItemPropertyTitle] = title;
+    }
     // 【第 119 轮·追加】空 artist 不清已装载的歌词行：`ensureCurrentTrackMetadata` 在
     // 起播后的 0/160/420/900ms 会补发一次不带歌词的元数据（artist 恒为空串），旧写法
     // 把刚写上去的第一行擦掉，之后要等下一行歌词事件才恢复 —— 现场就是「第一行只显示
@@ -1885,11 +1896,16 @@ static void LXSetNowPlayingStatusText(NSString *text) {
     NSString *previous = LXNowPlayingStatusText;
     LXNowPlayingStatusText = trimmed.length > 0 ? [trimmed copy] : nil;
     if (LXNowPlayingStatusText != nil) {
-      NSString *statusArtist = [LXNowPlayingInfoCache[MPMediaItemPropertyArtist] isKindOfClass:[NSString class]]
-        ? LXNowPlayingInfoCache[MPMediaItemPropertyArtist]
+      NSString *lyricFieldKey = LXNowPlayingLyricFieldKey();
+      NSString *statusArtist = [LXNowPlayingInfoCache[lyricFieldKey] isKindOfClass:[NSString class]]
+        ? LXNowPlayingInfoCache[lyricFieldKey]
         : nil;
       if ([statusArtist isEqualToString:LXNowPlayingStatusText]) return;
-      LXNowPlayingInfoCache[MPMediaItemPropertyArtist] = LXNowPlayingStatusText;
+      if (LXNowPlayingLyricInTitle) {
+        LXNowPlayingInfoCache[MPMediaItemPropertyTitle] = LXNowPlayingStatusText;
+      } else {
+        LXNowPlayingInfoCache[MPMediaItemPropertyArtist] = LXNowPlayingStatusText;
+      }
       LXApplyNowPlayingInfo();
       LXForceNowPlayingCardRepaint();
       return;
@@ -1906,21 +1922,23 @@ static void LXSetNowPlayingStatusText(NSString *text) {
         NSString *lineText = [item[@"text"] isKindOfClass:[NSString class]] ? item[@"text"] : nil;
         if (lineText.length > 0) { firstText = lineText; break; }
       }
-      NSString *currentArtist = [LXNowPlayingInfoCache[MPMediaItemPropertyArtist] isKindOfClass:[NSString class]]
-        ? LXNowPlayingInfoCache[MPMediaItemPropertyArtist]
+      NSString *lyricFieldKey = LXNowPlayingLyricFieldKey();
+      NSString *currentArtist = [LXNowPlayingInfoCache[lyricFieldKey] isKindOfClass:[NSString class]]
+        ? LXNowPlayingInfoCache[lyricFieldKey]
         : nil;
       if (firstText.length > 0 && ![currentArtist isEqualToString:firstText]) {
-        LXNowPlayingInfoCache[MPMediaItemPropertyArtist] = firstText;
+        LXNowPlayingInfoCache[lyricFieldKey] = firstText;
         LXApplyNowPlayingInfo();
         LXForceNowPlayingCardRepaint();
       }
       return;
     }
-    NSString *statusArtist = [LXNowPlayingInfoCache[MPMediaItemPropertyArtist] isKindOfClass:[NSString class]]
-      ? LXNowPlayingInfoCache[MPMediaItemPropertyArtist]
+    NSString *lyricFieldKey = LXNowPlayingLyricFieldKey();
+    NSString *statusArtist = [LXNowPlayingInfoCache[lyricFieldKey] isKindOfClass:[NSString class]]
+      ? LXNowPlayingInfoCache[lyricFieldKey]
       : nil;
     if (previous.length > 0 && [statusArtist isEqualToString:previous]) {
-      LXNowPlayingInfoCache[MPMediaItemPropertyArtist] = @"";
+      LXNowPlayingInfoCache[lyricFieldKey] = @"";
       LXApplyNowPlayingInfo();
       LXForceNowPlayingCardRepaint();
     }
@@ -1946,11 +1964,16 @@ static void LXSetNowPlayingCurrentLine(NSString *text) {
     // 真正要清行的两条路（关闭蓝牙歌词 / 清空时间轴）都走 setNowPlayingLyrics([])，
     // 空时间轴时这里不会拦。
     if (line.length == 0 && LXNowPlayingHasLyricTimeline()) return;
-    NSString *currentArtist = [LXNowPlayingInfoCache[MPMediaItemPropertyArtist] isKindOfClass:[NSString class]]
-      ? LXNowPlayingInfoCache[MPMediaItemPropertyArtist]
+    NSString *lyricFieldKey = LXNowPlayingLyricFieldKey();
+    NSString *currentArtist = [LXNowPlayingInfoCache[lyricFieldKey] isKindOfClass:[NSString class]]
+      ? LXNowPlayingInfoCache[lyricFieldKey]
       : nil;
     if ([currentArtist isEqualToString:line]) return;
-    LXNowPlayingInfoCache[MPMediaItemPropertyArtist] = line;
+    if (LXNowPlayingLyricInTitle) {
+      LXNowPlayingInfoCache[MPMediaItemPropertyTitle] = line;
+    } else {
+      LXNowPlayingInfoCache[MPMediaItemPropertyArtist] = line;
+    }
     LXApplyNowPlayingInfo();
     LXForceNowPlayingCardRepaint();
   }
@@ -2030,7 +2053,7 @@ static void LXNowPlayingLyricStep(void) {
         mark = [NSString stringWithFormat:@"%@R%.1f %@",
                 LXNowPlayingClockHold ? @"冻:" : @"走:", rate, mark];
         }
-        LXNowPlayingInfoCache[MPMediaItemPropertyArtist] = [NSString stringWithFormat:@"D%ld %@", (long)dbgTick, mark ?: @""];
+        LXNowPlayingInfoCache[LXNowPlayingLyricFieldKey()] = [NSString stringWithFormat:@"D%ld %@", (long)dbgTick, mark ?: @""];
       LXApplyNowPlayingInfo();
       return;
     }
@@ -2144,11 +2167,16 @@ static void LXNowPlayingLyricStep(void) {
     // 上面 ~1Hz 心跳（每秒对表）与前台位置事件照常跑 —— 状态期间进度不失联；暂停 /
     // 冻结（LXNowPlayingClockHold）的计时口径不变。文本未变的重复拍不重发（幂等）。
     if (LXNowPlayingStatusText.length > 0) {
-      NSString *statusArtist = [LXNowPlayingInfoCache[MPMediaItemPropertyArtist] isKindOfClass:[NSString class]]
-        ? LXNowPlayingInfoCache[MPMediaItemPropertyArtist]
+      NSString *lyricFieldKey = LXNowPlayingLyricFieldKey();
+      NSString *statusArtist = [LXNowPlayingInfoCache[lyricFieldKey] isKindOfClass:[NSString class]]
+        ? LXNowPlayingInfoCache[lyricFieldKey]
         : nil;
       if (![statusArtist isEqualToString:LXNowPlayingStatusText]) {
-        LXNowPlayingInfoCache[MPMediaItemPropertyArtist] = LXNowPlayingStatusText;
+        if (LXNowPlayingLyricInTitle) {
+          LXNowPlayingInfoCache[MPMediaItemPropertyTitle] = LXNowPlayingStatusText;
+        } else {
+          LXNowPlayingInfoCache[MPMediaItemPropertyArtist] = LXNowPlayingStatusText;
+        }
         LXApplyNowPlayingInfo();
         LXForceNowPlayingCardRepaint();
       }
@@ -2172,8 +2200,9 @@ static void LXNowPlayingLyricStep(void) {
     // 卡片上，直到下一次真实换行才被纠正——这正是「短暂不一致，然后跳转」。
     // 现在改为**以 artist 实际文本为准**仲裁，目标只有一个：卡片文本在任何时刻
     // 都等于当前外推位置（found）对应的行。
-    NSString *currentArtist = [LXNowPlayingInfoCache[MPMediaItemPropertyArtist] isKindOfClass:[NSString class]]
-      ? LXNowPlayingInfoCache[MPMediaItemPropertyArtist]
+    NSString *lyricFieldKey = LXNowPlayingLyricFieldKey();
+    NSString *currentArtist = [LXNowPlayingInfoCache[lyricFieldKey] isKindOfClass:[NSString class]]
+      ? LXNowPlayingInfoCache[lyricFieldKey]
       : nil;
     // artist 命中时间轴的哪一行（-1 = 空 / 不是任何一行：上一首残留、歌手名…）
     NSInteger artistLine = -1;
@@ -2221,7 +2250,7 @@ static void LXNowPlayingLyricStep(void) {
       } else {
         LXNowPlayingLyricIndex = -1;
         if (artistLine >= 0 || currentArtist.length == 0) return;
-        LXNowPlayingInfoCache[MPMediaItemPropertyArtist] = @"";
+        LXNowPlayingInfoCache[lyricFieldKey] = @"";
         LXApplyNowPlayingInfo();
         LXForceNowPlayingCardRepaint();
         return;
@@ -2243,6 +2272,9 @@ static void LXNowPlayingLyricStep(void) {
     // 并与快照戳成对更新为现在（歌词锚点重锚读同一缓存对，值/戳错配会推超前）
     LXNowPlayingInfoCache[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(positionMs / 1000.0);
     LXNowPlayingElapsedSnapshotAtMs = CACurrentMediaTime() * 1000.0;
+    if (LXNowPlayingLyricInTitle) {
+      LXNowPlayingInfoCache[MPMediaItemPropertyTitle] = text;
+    } else
     LXNowPlayingInfoCache[MPMediaItemPropertyArtist] = text;
     // 热路径（每次换行）不得写 NSLog：NSLog 同步写 Apple System Log，锁屏后台期间
     // 每次换行都会唤醒 I/O，是后台耗电的可观来源之一。需要诊断时用
