@@ -34,6 +34,12 @@ export const screenUnkeepAwake = () => {
   UtilsModule.screenUnkeepAwake?.()
 }
 
+// Android 启动界面（Android 专有；iOS 由 LaunchScreen.storyboard 承担，调用为 no-op）
+export const hideSplash = () => {
+  if (isIOS || !UtilsModule?.hideSplash) return
+  UtilsModule.hideSplash()
+}
+
 // 【第 225 轮】点击切页前立即清 PagerView 的 animating / 交互闩锁，避免第一发 setPage
 // 被原生 Manager 丢弃后干等 350ms 重发（用户感知为「卡一下才跳」）。
 export const healPagerViews = () => {
