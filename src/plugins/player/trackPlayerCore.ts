@@ -41,6 +41,20 @@ const formatIOSNowPlayingMetadata = (metadata: {
   lyric?: string
   musicId?: string
 }) => {
+  const lyricInTitle = settingState.setting['player.isBluetoothLyricInTitle'] ?? false
+  if (lyricInTitle) {
+    return {
+      title: metadata.title ?? 'Unknow',
+      artist: metadata.artist ?? '',
+      album: '',
+      artwork: metadata.artwork,
+      duration: metadata.duration,
+      elapsedTime: metadata.elapsedTime,
+      playbackRate: metadata.playbackRate,
+      musicId: metadata.musicId,
+      lyricInTitle: true,
+    }
+  }
   return {
     title: formatNowPlayingTitleLine(metadata.title, metadata.artist),
     artist: metadata.lyric ?? '',
@@ -50,6 +64,7 @@ const formatIOSNowPlayingMetadata = (metadata: {
     elapsedTime: metadata.elapsedTime,
     playbackRate: metadata.playbackRate,
     musicId: metadata.musicId,
+    lyricInTitle: false,
   }
 }
 
@@ -151,6 +166,8 @@ export const updateCurrentTrackMetadata = async(metadata: {
   duration?: number
   elapsedTime?: number
   playbackRate?: number
+  /** 锁屏/蓝牙歌词显示在歌名处（title）还是歌手处（artist，默认） */
+  lyricInTitle?: boolean
   /** elapsedTime 快照的原生时钟戳 / 墙钟年龄：歌词时钟重锚回放用（透传原生，不进系统 info） */
   elapsedTimeSnapshotAt?: number
   elapsedTimeAgeMs?: number
@@ -201,6 +218,7 @@ export const ensureCurrentTrackMetadata = (metadata: {
   duration?: number
   elapsedTime?: number
   playbackRate?: number
+  lyricInTitle?: boolean
   musicId?: string
 }) => {
   void (async() => {

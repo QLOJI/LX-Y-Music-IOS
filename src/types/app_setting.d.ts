@@ -71,6 +71,12 @@ declare global {
       'player.isShowBluetoothLyric': boolean
 
       /**
+       * 锁屏 / 蓝牙歌词显示位置：false = 歌手处（默认），true = 歌名处（上方歌词下方演唱者）。
+       * 部分车机只显示歌名行，歌词放歌手行会看不见。
+       */
+      'player.isBluetoothLyricInTitle': boolean
+
+      /**
        * 播放详情页是否显示音频可视化（实验性）
        */
       'player.audioVisualization': boolean
